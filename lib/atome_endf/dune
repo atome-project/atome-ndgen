@@ -1,0 +1,16 @@
+; SPDX-License-Identifier: MIT
+
+; - library section                                                          - ;
+
+(library
+ (name atome_endf)
+ (public_name atome_service_a.endf)
+ (private_modules gendf_csr gendf_parse)
+ (libraries
+  atome_error
+  atome_log
+  atome_units
+  ppx_log.types
+  stdlib_upstream_compatible)
+ (preprocess
+  (pps ppx_log)))

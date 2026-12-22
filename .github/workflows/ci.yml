@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+name: atome-ndgen CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  oxcaml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: dune build --profile release
+      - run: dune runtest --profile release
