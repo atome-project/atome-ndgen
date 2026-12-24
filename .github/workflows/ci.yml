@@ -51,8 +51,7 @@ jobs:
         if: steps.cache-oxcaml.outputs.cache-hit != 'true'
         run: |
           NPROC="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
-          opam install --yes --jobs="${NPROC}" . --deps-only --with-test
-          opam install --yes --jobs="${NPROC}" ocamlformat.0.29.0+ox
+          opam install --yes --jobs="${NPROC}" . --deps-only --with-test --with-dev-setup
       - name: Check shell script syntax
         run: bash -n scripts/*.sh scripts/lib/*.sh
       - name: Lint shell scripts (shellcheck)

@@ -26,4 +26,5 @@
   digestif
   (alcotest :with-test)
   (qcheck-core :with-test)
-  (qcheck-alcotest :with-test)))
+  (qcheck-alcotest :with-test)
+  (ocamlformat (and :with-dev-setup (= 0.29.0+ox)))))

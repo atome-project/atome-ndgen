@@ -15,8 +15,7 @@ Create a local switch inside the repository (`_opam/` is git-ignored):
 ```bash
 opam switch create . ocaml-variants.5.4.0+ox \
   --repositories="ox=git+https://github.com/oxcaml/opam-repository.git,default=https://opam.ocaml.org"
-opam install --yes . --deps-only --with-test
-opam install --yes ocamlformat.0.29.0+ox
+opam install --yes . --deps-only --with-test --with-dev-setup
 ```
 
 ---
