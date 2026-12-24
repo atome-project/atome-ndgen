@@ -621,6 +621,58 @@ let[@inline always] [@zero_alloc] node_j_u
   #(F.div jx ar, F.div jy ar, F.div jz az)
 ;;
 
+(* Unboxed per-node 3D face-resolved RMS current density
+   [sqrt((1/3) sum_{d=0..5} J_{i,d}^2 + (1/2) (J_{i,6}^2 + J_{i,7}^2))]. Equals [||J_i||]
+   for any uniform gradient (O(2)-invariant) without cancelling opposing radial face
+   currents inside symmetric single-assembly channels. *)
+let[@inline always] [@zero_alloc] node_face_j_u
+  ~(nb : int array)
+  ~(area : float array)
+  ~(coef : float array)
+  ~(phi : float array)
+  i
+  : float#
+  =
+  let base = i * n_dir in
+  let third = F.div #1.0 #3.0 in
+  (* -------------------------------- UNSAFE -------------------------------- *)
+  (* SAFETY: Caller verified [0 <= i < m.n], [Array.length phi >= m.n],
+     [Array.length nb, area, coef >= m.n * n_dir], and [nb.(k) < m.n]. *)
+  let phi_i = F.of_float (Array.unsafe_get phi i) in
+  let mutable rad_sum2 = #0.0 in
+  for d = 0 to 5 do
+    let k = base + d in
+    let j = Array.unsafe_get nb k in
+    let phi_j = if j >= 0 then F.of_float (Array.unsafe_get phi j) else #0.0 in
+    let jd =
+      F.div
+        (F.mul (F.of_float (Array.unsafe_get coef k)) (F.sub phi_i phi_j))
+        (F.of_float (Array.unsafe_get area k))
+    in
+    rad_sum2 <- F.add rad_sum2 (F.mul jd jd)
+  done;
+  let k6 = base + 6 in
+  let j6_idx = Array.unsafe_get nb k6 in
+  let phi_j6 = if j6_idx >= 0 then F.of_float (Array.unsafe_get phi j6_idx) else #0.0 in
+  let j6 =
+    F.div
+      (F.mul (F.of_float (Array.unsafe_get coef k6)) (F.sub phi_i phi_j6))
+      (F.of_float (Array.unsafe_get area k6))
+  in
+  let k7 = base + 7 in
+  let j7_idx = Array.unsafe_get nb k7 in
+  let phi_j7 = if j7_idx >= 0 then F.of_float (Array.unsafe_get phi j7_idx) else #0.0 in
+  let j7 =
+    F.div
+      (F.mul (F.of_float (Array.unsafe_get coef k7)) (F.sub phi_i phi_j7))
+      (F.of_float (Array.unsafe_get area k7))
+  in
+  let rad2 = F.mul third rad_sum2 in
+  let ax2 = F.mul #0.5 (F.add (F.mul j6 j6) (F.mul j7 j7)) in
+  (* -------------------------------- UNSAFE -------------------------------- *)
+  F.sqrt (F.add rad2 ax2)
+;;
+
 let[@zero_alloc] accum_currents_pass1
   m
   ~(coef : float array)
@@ -628,6 +680,7 @@ let[@zero_alloc] accum_currents_pass1
   ~(tx : float array)
   ~(ty : float array)
   ~(tz : float array)
+  ~(tf : float array)
   ~(cosa0 : float#)
   ~(cosa1 : float#)
   ~(cosa2 : float#)
@@ -645,16 +698,19 @@ let[@zero_alloc] accum_currents_pass1
      || Array.length tx < n
      || Array.length ty < n
      || Array.length tz < n
+     || Array.length tf < n
   then fail_short "Core_spectrum.accum_currents_pass1: buffer too short";
   for i = 0 to n - 1 do
     let #(jx, jy, jz) =
       node_j_u ~nb ~area ~coef ~phi ~cosa0 ~cosa1 ~cosa2 ~sina0 ~sina1 ~sina2 i
     in
+    let jf = node_face_j_u ~nb ~area ~coef ~phi i in
     (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Lengths of [tx], [ty], [tz] checked [>= n] above. *)
+    (* SAFETY: Lengths of [tx], [ty], [tz], [tf] checked [>= n] above. *)
     Array.unsafe_set tx i (Array.unsafe_get tx i +. F.to_float jx);
     Array.unsafe_set ty i (Array.unsafe_get ty i +. F.to_float jy);
-    Array.unsafe_set tz i (Array.unsafe_get tz i +. F.to_float jz)
+    Array.unsafe_set tz i (Array.unsafe_get tz i +. F.to_float jz);
+    Array.unsafe_set tf i (Array.unsafe_get tf i +. F.to_float jf)
     (* ------------------------------- UNSAFE ------------------------------- *)
   done
 ;;
@@ -740,46 +796,13 @@ let[@zero_alloc] accum_region_face_current_pass2
      || Array.length vol < n
   then fail_short "Core_spectrum.accum_region_face_current_pass2: buffer too short";
   let n_nodes = Array.length nodes in
-  let third = F.div #1.0 #3.0 in
   let mutable s_face = #0.0 in
   for t = 0 to n_nodes - 1 do
     (* ------------------------------- UNSAFE ------------------------------- *)
     (* SAFETY: [0 <= t < n_nodes = Array.length nodes]; [build_mesh] guarantees
        [0 <= i < m.n] and [nb.(k) < m.n]; all buffers verified above. *)
     let i = Array.unsafe_get nodes t in
-    let base = i * n_dir in
-    let phi_i = F.of_float (Array.unsafe_get phi i) in
-    let mutable rad_sum2 = #0.0 in
-    for d = 0 to 5 do
-      let k = base + d in
-      let j = Array.unsafe_get nb k in
-      let phi_j = if j >= 0 then F.of_float (Array.unsafe_get phi j) else #0.0 in
-      let jd =
-        F.div
-          (F.mul (F.of_float (Array.unsafe_get coef k)) (F.sub phi_i phi_j))
-          (F.of_float (Array.unsafe_get area k))
-      in
-      rad_sum2 <- F.add rad_sum2 (F.mul jd jd)
-    done;
-    let k6 = base + 6 in
-    let j6_idx = Array.unsafe_get nb k6 in
-    let phi_j6 = if j6_idx >= 0 then F.of_float (Array.unsafe_get phi j6_idx) else #0.0 in
-    let j6 =
-      F.div
-        (F.mul (F.of_float (Array.unsafe_get coef k6)) (F.sub phi_i phi_j6))
-        (F.of_float (Array.unsafe_get area k6))
-    in
-    let k7 = base + 7 in
-    let j7_idx = Array.unsafe_get nb k7 in
-    let phi_j7 = if j7_idx >= 0 then F.of_float (Array.unsafe_get phi j7_idx) else #0.0 in
-    let j7 =
-      F.div
-        (F.mul (F.of_float (Array.unsafe_get coef k7)) (F.sub phi_i phi_j7))
-        (F.of_float (Array.unsafe_get area k7))
-    in
-    let rad2 = F.mul third rad_sum2 in
-    let ax2 = F.mul #0.5 (F.add (F.mul j6 j6) (F.mul j7 j7)) in
-    let j_face = F.sqrt (F.add rad2 ax2) in
+    let j_face = node_face_j_u ~nb ~area ~coef ~phi i in
     s_face <- F.add s_face (F.mul (F.of_float (Array.unsafe_get vol i)) j_face)
     (* ------------------------------- UNSAFE ------------------------------- *)
   done;
@@ -802,6 +825,7 @@ let currents m (pr : problem) ~node_region st =
   let tx = Array.make n 0.0 in
   let ty = Array.make n 0.0 in
   let tz = Array.make n 0.0 in
+  let tf = Array.make n 0.0 in
   (* Pass 1: integrate group currents per node to determine sign-weighting directions. *)
   for g = 0 to ng - 1 do
     load_group_params pr g st;
@@ -813,6 +837,7 @@ let currents m (pr : problem) ~node_region st =
       ~tx
       ~ty
       ~tz
+      ~tf
       ~cosa0
       ~cosa1
       ~cosa2
@@ -831,12 +856,18 @@ let currents m (pr : problem) ~node_region st =
     let nodes = m.region_nodes.(r) in
     let n_nodes = Array.length nodes in
     let mutable max_j_r = 0.0 in
+    let mutable max_f_r = 0.0 in
     for t = 0 to n_nodes - 1 do
       let i = nodes.(t) in
       let n3 = Float.hypot (Float.hypot tx.(i) ty.(i)) tz.(i) in
-      if n3 > max_j_r then max_j_r <- n3
+      if n3 > max_j_r then max_j_r <- n3;
+      if tf.(i) > max_f_r then max_f_r <- tf.(i)
     done;
-    let eps_j = 1e-6 *. max_j_r in
+    (* [1e-9 * max_f_r] sits just above the CG linear-solver floor
+       ([sqrt(1e-20) = 1e-10]), suppressing opposing-face floating-point cancellation
+       noise while staying identical ([1e-6 * max_j_r]) on every region with genuine net
+       current ([>= 1e-3 * max_f_r]). *)
+    let eps_j = Float.max (1e-6 *. max_j_r) (1e-9 *. max_f_r) in
     for t = 0 to n_nodes - 1 do
       let i = nodes.(t) in
       let vol = m.vol.(i) in

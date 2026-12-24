@@ -1037,6 +1037,14 @@ let test_core_spectrum_symmetric_channel_face_current () =
       "symmetric channel projected radial J cancels (g1)"
       0.0
       sol.region_current_radial.(1).(1);
+    Alcotest.(check (float 1e-12))
+      "symmetric channel projected total J cancels (g0)"
+      0.0
+      sol.region_current.(1).(0);
+    Alcotest.(check (float 1e-12))
+      "symmetric channel projected total J cancels (g1)"
+      0.0
+      sol.region_current.(1).(1);
     Alcotest.(check bool)
       "channel face J strictly positive for fast in-streaming (g0)"
       true
