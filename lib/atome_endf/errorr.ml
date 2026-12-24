@@ -221,15 +221,10 @@ let read_rows (t : Endf_record.tape) j0 ~(sec_idx : int) ~ngn ~mat1 ~mt1 ~keep ~
              descending energy order while threading [vals] back as scratch. *)
           let r = ngn - ig in
           let row_off = r * ngn in
-          (* ---------------------------- UNSAFE ---------------------------- *)
-          (* SAFETY: [1 <= ig <= ngn], [1 <= ig2lo], and [ig2lo + npl - 1 <= ngn] are
-             verified above, [Array.length matrix = ngn * ngn], and [vals] holds at least
-             [npl] elements from [read_list_tape_reuse]. *)
           for k = 0 to npl - 1 do
             let ig2 = ig2lo + k in
-            Array.unsafe_set matrix (row_off + (ngn - ig2)) (Array.unsafe_get vals k)
-          done
-          (* ---------------------------- UNSAFE ---------------------------- *));
+            matrix.(row_off + (ngn - ig2)) <- vals.(k)
+          done);
         if ig = ngn then Ok (matrix, next, vals) else row next ig vals)
   in
   row j0 0 row_buf

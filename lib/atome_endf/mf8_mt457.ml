@@ -95,11 +95,7 @@ let classify_rtyp ~z ~a ~rtyp ~rfs =
       let frac_len = String.length frac_part in
       let mutable idx = -1 in
       while Option.is_none invalid && idx < frac_len do
-        (* ----------------------------- UNSAFE ----------------------------- *)
-        (* SAFETY: [idx < 0] takes the safe branch; otherwise
-           [0 <= idx < frac_len = String.length frac_part]. *)
-        let d = if idx < 0 then primary_ch else String.unsafe_get frac_part idx in
-        (* ----------------------------- UNSAFE ----------------------------- *)
+        let d = if idx < 0 then primary_ch else String.get frac_part idx in
         (match d with
          | '0' -> ()
          | '1' -> dz <- dz + 1 (* beta- *)

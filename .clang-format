@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # BDE-inspired formatting for Service A's C23 stubs (lib/atome_bundle/*.c):
 # 79-column lines, 4-space indent, left-aligned pointers, brace on newline
 # only for function definitions, and hand-grouped include blocks.

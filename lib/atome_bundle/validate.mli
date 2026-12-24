@@ -15,7 +15,7 @@
 (** Layer 1 zero-alloc CSR invariant check returning an immediate status and bad
     index/size. *)
 val validate_csr_u : int -> Types.csr_matrix -> #(Atome_error.Csr_status.t * int)
-[@@zero_alloc strict]
+[@@zero_alloc]
 
 (** Runs all structural, physical, and numerical invariant checks on [bundle]. *)
 val validate_bundle : Types.bundle -> (unit, Atome_error.Validate.t) result

@@ -4,7 +4,7 @@
 
 (* - constants section - *)
 
-let version = "0.1.0-dev"
+let version = "0.1.0"
 
 (* - modules section - *)
 

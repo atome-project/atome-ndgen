@@ -332,6 +332,26 @@ let test_mf8_decay_and_yields () =
   | _ -> Alcotest.fail "MF1/MT458 LISO=1 test failed"
 ;;
 
+(** Hostile-input robustness test: arbitrary raw bytes (including NUL, control bytes, and
+    truncated lines) must never trigger uncaught exceptions in any [Endf_record] parser. *)
+let qcheck_endf_arbitrary_bytes_no_crash =
+  QCheck.Test.make
+    ~count:2000
+    ~name:"Endf_record parsers never crash on arbitrary bytes"
+    (QCheck.make
+       ~print:(Printf.sprintf "%S")
+       QCheck.Gen.(string_size ~gen:char (int_range 0 256)))
+    (fun raw ->
+      let check_res = function
+        | Ok _ | Error _ -> true
+      in
+      check_res (Endf_record.parse_endf_float raw)
+      && check_res (Endf_record.parse_endf_int raw)
+      && check_res (Endf_record.parse_card raw)
+      && check_res (Endf_record.read_cards raw)
+      && check_res (Endf_record.read_tape raw))
+;;
+
 let suite =
   [ Alcotest.test_case "endf_float_and_mf1_458" `Quick test_endf_float_and_mf1_458
   ; Alcotest.test_case "mf8_decay_and_yields" `Quick test_mf8_decay_and_yields
@@ -339,5 +359,6 @@ let suite =
   ; QCheck_alcotest.to_alcotest qcheck_read_cards_matches_line_reference
   ; QCheck_alcotest.to_alcotest qcheck_read_tape_matches_read_cards
   ; QCheck_alcotest.to_alcotest qcheck_endf_float_store_matches_parse
+  ; QCheck_alcotest.to_alcotest qcheck_endf_arbitrary_bytes_no_crash
   ]
 ;;

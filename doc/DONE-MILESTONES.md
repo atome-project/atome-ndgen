@@ -1,8 +1,8 @@
 # Done Milestones — `atome-ndgen`
 
-Milestones **`M0`–`M10`** (core `JEFF-3.3` + `SPH` pipeline) and **`M15`** (standalone packaging & JSON `region_mixtures`) are implemented and verified inside **`atome-ndgen`**.
+Milestones **`M0`–`M10`** (`v0.1.0`) — core `JEFF-3.3` + `SPH` pipeline, standalone packaging, and JSON `region_mixtures` — are implemented and verified inside **`atome-ndgen`**.
 
-For upcoming work (`M20`–`M35`), see [ROADMAP.md](ROADMAP.md). For release versions, see [CHANGELOG.md](../CHANGELOG.md).
+For upcoming work through full `NJOY2016` replacement (`M11`–`M35`), see [ROADMAP.md](ROADMAP.md). For release versions, see [CHANGELOG.md](../CHANGELOG.md).
 
 ---
 
@@ -23,16 +23,14 @@ For upcoming work (`M20`–`M35`), see [ROADMAP.md](ROADMAP.md). For release ver
 ### M8c — Nuclear Data Uncertainty Parsing & Cholesky Packing (Schema `2.0`)
 - Built the `ERRORR` (`MF=31/33/35`) covariance parser, PSD eigenvalue clipping, and Cholesky factor packing under `/uq/covariances/` (`Schema 2.0.0`).
 
-### M9 / M10 (`v0.1.0`) — 22/23-Nuclide `JEFF-3.3` + `SPH` Pipeline
+### M9 / M10 (`v0.1.0`) — Standalone `JEFF-3.3` + `SPH` Compiler & Config-Driven Builds
 - Expanded the default `JEFF-3.3` pipeline with `"inelastic"` (`MT=4`), `PCHIP` + `PAV` Bondarenko compression, and twin heterogeneous/homogenized `OpenMC` color-set decks for automatic Selengut `SPH` factor extraction.
-- Note: 150–300 real-ENDF burnup expansion and `Schema 2.1` separate elastic/inelastic covariance tags are deferred to post-split `M20`–`M25`.
-
-### M15 (`v0.2.0`) — Standalone Repository & JSON `region_mixtures`
-- Migrated all OxCaml libraries, CLI, tests, and pipeline scripts cleanly into standalone `atome-ndgen`.
-- Added optional JSON `"region_mixtures"` parsing in `Pipeline_config` and forwarded it through `Pipeline` into `Collapse.collapse_bundle_multiregion_branched`, disabling built-in Superphénix defaults when custom mixtures are supplied.
-- Verified **`72/72` OxCaml tests passing** (`dune runtest --profile release`) and clean `dune build @fmt`.
+- Migrated all OxCaml libraries, CLI, tests, and pipeline scripts cleanly into standalone `atome-ndgen` (`Atome_endf.version = "0.1.0"`).
+- Added optional JSON `"region_mixtures"` parsing in `Pipeline_config` and forwarded it through `Pipeline` into `Collapse.collapse_bundle_multiregion_branched`, disabling built-in defaults when custom mixtures are supplied.
+- Verified **`74/74` OxCaml tests passing** (`dune runtest --profile release`), clean `dune build @fmt`, and automated `OxCaml 5.4.0+ox` Linux + macOS CI.
+- Deferred items tracked in [ROADMAP.md](ROADMAP.md): coordinated package rename `atome_service_a` → `atome-ndgen` (`M11`), separate elastic/inelastic covariance tags `Schema 2.1` (`M20`), and 150–300 real-ENDF burnup nuclide expansion (`M25`).
 
 ---
 
-- **Next Milestones (`M20`–`M35`):** [ROADMAP.md](ROADMAP.md)
+- **Next Milestones (`M11`–`M35`):** [ROADMAP.md](ROADMAP.md)
 - **Release Versions (`0.1.0`–`1.0.0`):** [CHANGELOG.md](../CHANGELOG.md)

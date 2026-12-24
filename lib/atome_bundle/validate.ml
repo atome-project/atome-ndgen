@@ -48,13 +48,9 @@ let[@zero_alloc] is_strictly_ascending_pos arr =
   let n = Array.length arr in
   let mutable ok = n > 0 in
   for i = 0 to n - 1 do
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Loop bounds [0 <= i < n = Array.length arr] and explicit guard [i + 1 < n]
-       before reading [i + 1]. *)
-    let v = Array.unsafe_get arr i in
+    let v = arr.(i) in
     if not (is_pos_finite_f v) then ok <- false;
-    if i + 1 < n && not (v < Array.unsafe_get arr (i + 1)) then ok <- false
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    if i + 1 < n && not (v < arr.(i + 1)) then ok <- false
   done;
   ok
 ;;
@@ -63,14 +59,9 @@ let[@zero_alloc] is_strictly_ascending_pos_qty (arr : 'a Units.qty array) =
   let n = Array.length arr in
   let mutable ok = n > 0 in
   for i = 0 to n - 1 do
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Loop bounds [0 <= i < n = Array.length arr] and explicit guard [i + 1 < n]
-       before reading [i + 1]. *)
-    let v = Units.to_float (Array.unsafe_get arr i) in
+    let v = Units.to_float arr.(i) in
     if not (is_pos_finite_f v) then ok <- false;
-    if i + 1 < n && not (v < Units.to_float (Array.unsafe_get arr (i + 1)))
-    then ok <- false
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    if i + 1 < n && not (v < Units.to_float arr.(i + 1)) then ok <- false
   done;
   ok
 ;;
@@ -84,37 +75,29 @@ let[@zero_alloc] is_strictly_monotonic_pos_qty (arr : 'a Units.qty array) =
     let mutable asc = true in
     let mutable desc = true in
     for i = 0 to n - 1 do
-      (* ------------------------------ UNSAFE ------------------------------ *)
-      (* SAFETY: Loop bounds [0 <= i < n = Array.length arr] and explicit guard
-         [i + 1 < n] before reading [i + 1]. *)
-      let v = Units.to_float (Array.unsafe_get arr i) in
+      let v = Units.to_float arr.(i) in
       if not (is_pos_finite_f v) then ok <- false;
       if i + 1 < n
       then (
-        let v_next = Units.to_float (Array.unsafe_get arr (i + 1)) in
+        let v_next = Units.to_float arr.(i + 1) in
         if not (v < v_next) then asc <- false;
         if not (v > v_next) then desc <- false)
-      (* ------------------------------ UNSAFE ------------------------------ *)
     done;
     ok && (asc || desc))
 ;;
 
 (* CSR matrix checks and unboxed column sums *)
 
-let[@zero_alloc strict] rec check_csr_rows (indptr : int array) g r =
+let[@zero_alloc] rec check_csr_rows (indptr : int array) g r =
   if r >= g
   then -1
   else (
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Caller verified [Array.length indptr = g + 1] and [0 <= r < g], so both [r]
-       and [r + 1] are in bounds. *)
-    let cur = Array.unsafe_get indptr r in
-    let next = Array.unsafe_get indptr (r + 1) in
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    let cur = indptr.(r) in
+    let next = indptr.(r + 1) in
     if cur > next then r else check_csr_rows indptr g (r + 1))
 ;;
 
-let[@zero_alloc strict] check_csr_entries
+let[@zero_alloc] check_csr_entries
   (indptr : int array)
   (indices : int array)
   (values : float array)
@@ -126,16 +109,12 @@ let[@zero_alloc strict] check_csr_entries
   let mutable bad_idx = 0 in
   let mutable r = 0 in
   while status = S.Ok && r < g do
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Caller verified [Array.length indptr = g + 1], monotonic [indptr] with
-       [indptr.(0) = 0] and
-       [indptr.(g) = nnz = Array.length indices = Array.length values]. *)
-    let k_start = Array.unsafe_get indptr r in
-    let k_end = Array.unsafe_get indptr (r + 1) in
+    let k_start = indptr.(r) in
+    let k_end = indptr.(r + 1) in
     let mutable prev_c = -1 in
     let mutable k = k_start in
     while status = S.Ok && k < k_end do
-      let c = Array.unsafe_get indices k in
+      let c = indices.(k) in
       if c < 0 || c >= g
       then (
         status <- S.Column_index_out_of_bounds;
@@ -145,7 +124,7 @@ let[@zero_alloc strict] check_csr_entries
         status <- S.Unsorted_column_index;
         bad_idx <- k)
       else (
-        let v = Array.unsafe_get values k in
+        let v = values.(k) in
         if not (Float.equal (v -. v) 0.0)
         then (
           status <- S.Non_finite_value;
@@ -154,7 +133,6 @@ let[@zero_alloc strict] check_csr_entries
           prev_c <- c;
           k <- k + 1))
     done;
-    (* ------------------------------- UNSAFE ------------------------------- *)
     r <- r + 1
   done;
   #(status, bad_idx)
@@ -206,54 +184,36 @@ let[@zero_alloc] csr_column_sums_and_diags_into
   let indptr = m.indptr in
   let indices = m.indices in
   let values = m.values in
-  (* -------------------------------- UNSAFE -------------------------------- *)
-  (* SAFETY: Caller already validated [m] via [validate_csr_u g m] (so
-     [Array.length indptr = g + 1], [0 <= indptr.(dst) <= indptr.(dst + 1) <= nnz],
-     [0 <= src < g], [Array.length values = nnz]) and sized [off_diag] and [diag] to
-     length [g]. *)
   for i = 0 to g - 1 do
-    Array.unsafe_set off_diag i 0.0;
-    Array.unsafe_set diag i 0.0
+    off_diag.(i) <- 0.0;
+    diag.(i) <- 0.0
   done;
   for dst = 0 to g - 1 do
-    let k_end = Array.unsafe_get indptr (dst + 1) - 1 in
-    for k = Array.unsafe_get indptr dst to k_end do
-      let src = Array.unsafe_get indices k in
-      let v = Array.unsafe_get values k in
-      if src = dst
-      then Array.unsafe_set diag dst v
-      else Array.unsafe_set off_diag src (Array.unsafe_get off_diag src +. v)
+    let k_end = indptr.(dst + 1) - 1 in
+    for k = indptr.(dst) to k_end do
+      let src = indices.(k) in
+      let v = values.(k) in
+      if src = dst then diag.(dst) <- v else off_diag.(src) <- off_diag.(src) +. v
     done
   done
 ;;
-
-(* --------------------------------- UNSAFE --------------------------------- *)
 
 (* Covariance matrix checks *)
 
 let[@zero_alloc] max_llt_err_u (l : float array) (c : float array) n : float# =
   let mutable e = F.of_float 0.0 in
-  (* -------------------------------- UNSAFE -------------------------------- *)
-  (* SAFETY: Caller verified [Array.length l = Array.length c = n * n]; loop bounds keep
-     [0 <= k <= j <= i < n]. *)
   for i = 0 to n - 1 do
     let ri = i * n in
     for j = 0 to i do
       let rj = j * n in
       let mutable s = F.of_float 0.0 in
       for k = 0 to j do
-        s
-        <- F.add
-             s
-             (F.mul
-                (F.of_float (Array.unsafe_get l (ri + k)))
-                (F.of_float (Array.unsafe_get l (rj + k))))
+        s <- F.add s (F.mul (F.of_float l.(ri + k)) (F.of_float l.(rj + k)))
       done;
-      let d = F.abs (F.sub s (F.of_float (Array.unsafe_get c (ri + j)))) in
+      let d = F.abs (F.sub s (F.of_float c.(ri + j))) in
       e <- F.max e d
     done
   done;
-  (* -------------------------------- UNSAFE -------------------------------- *)
   e
 ;;
 
@@ -358,9 +318,7 @@ let validate_covariances (b : bundle) g =
 
 (** Layer 1 zero-alloc CSR invariant check returning an immediate status and bad
     index/size. *)
-let[@zero_alloc strict] validate_csr_u g (m : csr_matrix)
-  : #(Atome_error.Csr_status.t * int)
-  =
+let[@zero_alloc] validate_csr_u g (m : csr_matrix) : #(Atome_error.Csr_status.t * int) =
   let module S = Atome_error.Csr_status in
   let indptr = m.indptr in
   let indices = m.indices in
@@ -371,12 +329,8 @@ let[@zero_alloc strict] validate_csr_u g (m : csr_matrix)
   else if Array.length indptr <> g + 1
   then #(S.Indptr_length_mismatch, g + 1)
   else (
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Branch guard above guarantees [Array.length indptr = g + 1] with [g >= 0],
-       so indices [0] and [g] are valid. *)
-    let indptr_0 = Array.unsafe_get indptr 0 in
-    let indptr_g = Array.unsafe_get indptr g in
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    let indptr_0 = indptr.(0) in
+    let indptr_g = indptr.(g) in
     if indptr_0 <> 0
     then #(S.Indptr_nonzero_start, 0)
     else if indptr_g <> nnz

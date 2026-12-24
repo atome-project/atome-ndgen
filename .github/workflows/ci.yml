@@ -1,13 +1,86 @@
 # SPDX-License-Identifier: MIT
 name: atome-ndgen CI
+
+# Requires OxCaml 5.4.0+ox (Jane Street OCaml fork with mode/layout/capsule support).
 on:
   push:
     branches: [main]
   pull_request:
+
 jobs:
   oxcaml:
+    name: OxCaml 5.4.0+ox (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends autoconf g++ libhdf5-dev pkg-config shellcheck
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install autoconf hdf5 pkg-config
+      - name: Set up OxCaml 5.4.0+ox
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: ocaml-variants.5.4.0+ox
+          opam-repositories: |
+            ox: git+https://github.com/oxcaml/opam-repository.git
+            default: https://opam.ocaml.org
+          opam-pin: false
+      - name: Check OxCaml opam switch cache
+        id: check-oxcaml-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: _opam
+          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome_service_a.opam', 'dune-project', '.ocamlformat') }}
+          lookup-only: true
+      - name: Clear base _opam before restoring full OxCaml switch cache
+        if: steps.check-oxcaml-cache.outputs.cache-hit == 'true'
+        run: rm -rf _opam
+      - name: Cache installed OxCaml dependencies
+        id: cache-oxcaml
+        uses: actions/cache@v5
+        with:
+          path: _opam
+          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome_service_a.opam', 'dune-project', '.ocamlformat') }}
+      - name: Install OxCaml dependencies and ocamlformat
+        if: steps.cache-oxcaml.outputs.cache-hit != 'true'
+        run: |
+          NPROC="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
+          opam install --yes --jobs="${NPROC}" . --deps-only --with-test
+          opam install --yes --jobs="${NPROC}" ocamlformat.0.29.0+ox
+      - name: Check shell script syntax
+        run: bash -n scripts/*.sh scripts/lib/*.sh
+      - name: Lint shell scripts (shellcheck)
+        if: runner.os == 'Linux'
+        run: shellcheck -S error -x scripts/*.sh scripts/lib/*.sh
+      - name: Verify generated opam file is up to date
+        run: |
+          opam exec -- dune build atome_service_a.opam
+          git diff --exit-code atome_service_a.opam
+      - name: Format check (ocamlformat)
+        run: opam exec -- dune build @fmt
+      - name: Release build
+        run: opam exec -- dune build --profile release
+      - name: Run all OxCaml and QCheck tests
+        run: opam exec -- dune runtest --profile release
+      - name: Verify CLI version string
+        run: |
+          GOT="$(opam exec -- dune exec --profile release -- atome_service_a version)"
+          echo "version: ${GOT}"
+          test "${GOT}" = "atome_service_a 0.1.0"
+
+  ci-gate:
+    name: Required CI Gate
+    if: always()
+    needs: [oxcaml]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: dune build --profile release
-      - run: dune runtest --profile release
+      - name: Require all CI jobs to succeed
+        run: |
+          echo "oxcaml=${{ needs.oxcaml.result }}"
+          test "${{ needs.oxcaml.result }}" = "success"

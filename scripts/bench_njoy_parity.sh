@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Single-threaded NJOY2016 vs. Atome Service A (OxCaml) parity benchmark harness.
-# Implements the protocol in toward-m10.md §4.4:
+# Implements the protocol in doc/ROADMAP-VALIDATION-THRESHOLDS.md:
 #   - Pinned NJOY2016 Release (-O3), bracketed optionally by -O3 -ffp-contract=off
 #     and -O3 -march=native builds.
 #   - Inputs: JEFF-3.3 U-238, Pu-239, Fe-56, Na-23 (plus optional LRF=7 tape).
@@ -26,7 +26,7 @@ Modes:
 
 Options:
   --njoy <path>        Path to NJOY2016 Release binary (checked for -O3 if CMakeCache exists)
-  --atome <path>       Path to OxCaml release binary (service_a/_build/default/bin/main.exe)
+  --atome <path>       Path to OxCaml release binary (_build/default/bin/main.exe)
   --tapes-dir <dir>    Directory containing JEFF-3.3 tapes (staged to RAM disk when available)
   --out <dir>          Output directory for hyperfine JSON + parity_summary.tsv (default: /tmp/atome_njoy_parity)
   --runs <N>           hyperfine --runs (default: 15)

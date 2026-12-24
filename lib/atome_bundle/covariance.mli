@@ -41,11 +41,16 @@ type nuclide_report =
 val frobenius : float array -> float
 
 (** Orthogonal eigendecomposition [A = V diag(w) V^T] of [(a0 + a0^T) / 2]. Eigenvector
-    [k] is column [k] of [V]. *)
-val sym_eigen : float array -> int -> float array * float array
+    [k] is column [k] of [V]. Returns [Error (Ql_did_not_converge n)] on non-finite input
+    or QL iteration non-convergence. *)
+val sym_eigen
+  :  float array
+  -> int
+  -> (float array * float array, Atome_error.Covariance.t) result
 
-(** Projects [(C + C^T) / 2] onto the PSD cone by clamping negative eigenvalues. *)
-val psd_clip : float array -> int -> clip
+(** Projects [(C + C^T) / 2] onto the PSD cone by clamping negative eigenvalues. Returns
+    [Error (Ql_did_not_converge n)] on non-finite input or QL iteration non-convergence. *)
+val psd_clip : float array -> int -> (clip, Atome_error.Covariance.t) result
 
 (** Semi-definite Cholesky factor [L] of symmetric PSD [c] (zeroing pivots below
     [rel_pivot_tol * max_diag]); returns [(L, zero_column_count)]. *)

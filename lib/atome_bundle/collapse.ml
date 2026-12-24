@@ -531,9 +531,8 @@ let collapse_bundle_multiregion_branched
     let merged_res =
       match branches with
       | [] -> Ok base
-      | [ _ ] ->
+      | [ br ] ->
         (* Single branch: run directly without freezing/copying [b]. *)
-        let br = List.hd branches in
         let br_log = Atome_log.with_tags log [ "branch", br.suffix ] in
         [%log.t.info
           br_log "collapsing state branch" ~regions:(List.length br.regions : int)];

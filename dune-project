@@ -1,18 +1,20 @@
 (lang dune 3.22)
 
+(version 0.1.0)
+
 (generate_opam_files true)
 
-(source (github BuzzYbis/atome))
+(source (github atome-project/atome-ndgen))
 
 (license MIT)
 
-(authors "BuzzY_")
+(authors "atome-project <contact@buzzybis.com>" "BuzzY_ <contact@buzzybis.com>")
 
-(maintainers "BuzzY_ <contact@buzzybis.com>")
+(maintainers "atome-project <contact@buzzybis.com>" "BuzzY_ <contact@buzzybis.com>")
 
 (package
  (name atome_service_a)
- (synopsis "Atome Service A: OxCaml nuclear data pipeline")
+ (synopsis "Atome nuclear data compiler (OxCaml JEFF/ENDF pipeline)")
  (depends
   (ocaml (>= 5.4))
   base

@@ -232,11 +232,8 @@ let[@zero_alloc] bickley_ki3_u ~(cos_u : float array) ~(w_cos2 : float array) (x
   let n = Array.length cos_u in
   let mutable s = 0.0 in
   for k = 0 to n - 1 do
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: [hex_prism_escape] sizes [cos_u] and [w_cos2] identically to [n = 24]. *)
-    let c = Array.unsafe_get cos_u k in
-    s <- s +. (Array.unsafe_get w_cos2 k *. Float.exp (-.xf /. c))
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    let c = cos_u.(k) in
+    s <- s +. (w_cos2.(k) *. Float.exp (-.xf /. c))
   done;
   F.of_float s
 ;;

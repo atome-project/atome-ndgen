@@ -845,6 +845,46 @@ let test_load_config_region_mixtures () =
          | _ -> Alcotest.fail "expected 2 parsed region_mixtures entries"))
 ;;
 
+(** Negative config-loading tests: malformed [region_mixtures] and half-specified
+    [decay_heat_*] return clean typed [Config_json_error] values without [Failure(...)]
+    exception wrappers. *)
+let test_load_config_negative_errors () =
+  let check_case label tmp_name json =
+    let tmp_json = Filename.concat (Filename.get_temp_dir_name ()) tmp_name in
+    Out_channel.with_open_text tmp_json (fun oc -> Out_channel.output_string oc json);
+    Fun.protect
+      ~finally:(fun () -> if Sys.file_exists tmp_json then Sys.remove tmp_json)
+      (fun () ->
+        match Pipeline.load_build_config_json tmp_json with
+        | Ok _ -> Alcotest.fail (label ^ ": expected Config_json_error")
+        | Error (Atome_error.App.Pipeline (Config_json_error { detail; _ })) ->
+          Alcotest.(check bool)
+            (label ^ ": detail has no Failure(...) wrapper")
+            false
+            (String.starts_with ~prefix:"Failure(" detail)
+        | Error err ->
+          Alcotest.fail (label ^ ": unexpected error: " ^ Atome_error.App.to_string err))
+  in
+  check_case
+    "malformed region_mixtures"
+    "atome_bad_region_mixtures.json"
+    {|{
+  "library_id": "BAD-MIX",
+  "region_ids": ["core"],
+  "region_mixtures": [
+    { "region": "core", "temp_k": 900.0, "nuclides": [[922350]] }
+  ]
+}|};
+  check_case
+    "half-specified decay_heat_alpha"
+    "atome_bad_decay_heat.json"
+    {|{
+  "library_id": "BAD-DH",
+  "region_ids": ["core"],
+  "decay_heat_alpha": [1.0]
+}|}
+;;
+
 let suite =
   [ Alcotest.test_case
       "synthetic_bundles_and_hdf5_emit"
@@ -869,6 +909,10 @@ let suite =
       "load_config_region_mixtures"
       `Quick
       test_load_config_region_mixtures
+  ; Alcotest.test_case
+      "load_config_negative_errors"
+      `Quick
+      test_load_config_negative_errors
   ; QCheck_alcotest.to_alcotest qcheck_five_service_a_invariants
   ; QCheck_alcotest.to_alcotest qcheck_negative_validation_cases
   ]

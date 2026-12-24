@@ -115,10 +115,7 @@ let format_kv_value (v : string) : string =
   let mutable needs_quote = len = 0 in
   let mutable i = 0 in
   while (not needs_quote) && i < len do
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: [0 <= i < len = String.length v] is enforced by the loop guard. *)
-    let c = String.unsafe_get v i in
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    let c = String.get v i in
     if c <= ' ' || c = '"' || c = '=' then needs_quote <- true else i <- i + 1
   done;
   if needs_quote then Printf.sprintf "%S" v else v

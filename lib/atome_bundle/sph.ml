@@ -26,12 +26,8 @@ let[@zero_alloc] is_strictly_ascending (a : float array) =
   let n = Array.length a in
   let mutable ok = n >= 2 in
   for i = 0 to n - 2 do
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Loop bounds [0 <= i <= n - 2] ensure both [i] and [i + 1] are in
-       [[0, Array.length a - 1]]. *)
-    let ai = Array.unsafe_get a i in
-    let an = Array.unsafe_get a (i + 1) in
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    let ai = a.(i) in
+    let an = a.(i + 1) in
     if not (is_finite_f ai && is_finite_f an && ai < an) then ok <- false
   done;
   ok
@@ -41,12 +37,8 @@ let[@zero_alloc] is_strictly_descending (a : float array) =
   let n = Array.length a in
   let mutable ok = n >= 2 in
   for i = 0 to n - 2 do
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: Loop bounds [0 <= i <= n - 2] ensure both [i] and [i + 1] are in
-       [[0, Array.length a - 1]]. *)
-    let ai = Array.unsafe_get a i in
-    let an = Array.unsafe_get a (i + 1) in
-    (* ------------------------------- UNSAFE ------------------------------- *)
+    let ai = a.(i) in
+    let an = a.(i + 1) in
     if not (is_finite_f ai && is_finite_f an && ai > an) then ok <- false
   done;
   ok

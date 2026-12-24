@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /* HDF5 C23 FFI stubs for Atome Service A.
  *
  * Threading & GC invariant:

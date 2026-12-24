@@ -256,11 +256,11 @@ let idx4 dims i0 i1 i2 i3 = (((((i0 * dims.(1)) + i1) * dims.(2)) + i2) * dims.(
 let unfold_4d data dims left_modes =
   let is_left m = Array.exists (fun x -> x = m) left_modes in
   let right_modes =
-    let lst = ref [] in
+    let mutable lst = [] in
     for m = 3 downto 0 do
-      if not (is_left m) then lst := m :: !lst
+      if not (is_left m) then lst <- m :: lst
     done;
-    Array.of_list !lst
+    Array.of_list lst
   in
   let rows = Array.fold_left (fun acc m -> acc * dims.(m)) 1 left_modes in
   let cols = Array.fold_left (fun acc m -> acc * dims.(m)) 1 right_modes in
@@ -345,7 +345,7 @@ let mode_mul_4d data dims ~axis mat =
 ;;
 
 let unique_tt_perms_4d () =
-  let out = ref [] in
+  let mutable out = [] in
   for a = 0 to 3 do
     for b = 0 to 3 do
       if b <> a
@@ -354,11 +354,11 @@ let unique_tt_perms_4d () =
           if c <> a && c <> b
           then (
             let d = 6 - a - b - c in
-            if a < d then out := [| a; b; c; d |] :: !out)
+            if a < d then out <- [| a; b; c; d |] :: out)
         done
     done
   done;
-  Array.of_list (List.rev !out)
+  Array.of_list (List.rev out)
 ;;
 
 let mask_of_modes modes = Array.fold_left (fun acc m -> acc lor (1 lsl m)) 0 modes
@@ -729,15 +729,15 @@ let analyze_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data)
 ;;
 
 let analyze_bundle ~tolerances (b : Types.bundle) =
-  let bond = ref [] in
+  let mutable bond = [] in
   for ti = 0 to Array.length tolerances - 1 do
     let rel_eps = tolerances.(ti) in
     for ni = 0 to Array.length b.nuclides - 1 do
       let nuc = b.nuclides.(ni) in
-      bond := analyze_bondarenko_4d ~rel_eps b nuc :: !bond
+      bond <- analyze_bondarenko_4d ~rel_eps b nuc :: bond
     done
   done;
-  { library_id = b.meta.library_id; bondarenko = List.rev !bond }
+  { library_id = b.meta.library_id; bondarenko = List.rev bond }
 ;;
 
 let format_csv (rep : bundle_atg_report) =

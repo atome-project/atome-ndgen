@@ -815,7 +815,7 @@ libc: ${GLIBC_VER}
 njoy_version: ${NJOY_VER}
 openmc_version: ${OPENMC_VER}
 fine_1968_generated: ${FINE_1968}
-canonical_platform: Linux x86_64 CPU (toward-m10.md Decision D2)
+canonical_platform: Linux x86_64 CPU
 EOF
 fi
 if command -v sha256sum >/dev/null 2>&1; then

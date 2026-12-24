@@ -300,10 +300,7 @@ let merge_temp_blocks
           (* 2. Out-scatter P1 sums [iz * G + g] directly accumulated during MF=6 parsing. *)
           let[@inline] s1_at tab iz g =
             let k = (iz * ng) + g in
-            (* --------------------------- UNSAFE --------------------------- *)
-            (* SAFETY: Explicit [0 <= k < Array.length tab] check guards the load. *)
-            if k >= 0 && k < Array.length tab then Array.unsafe_get tab k else 0.0
-            (* --------------------------- UNSAFE --------------------------- *)
+            if k >= 0 && k < Array.length tab then tab.(k) else 0.0
           in
           let s1_ref = ref_blk.p1_out_scatter in
           let s1_tabs = Array.map (fun b -> b.p1_out_scatter) sorted in
@@ -342,13 +339,10 @@ let merge_temp_blocks
                    })
             else (
               let dst_idx = (rx_idx * stride_rx) + base in
-              (* -------------------------- UNSAFE -------------------------- *)
-              (* SAFETY: [rx_idx in 0..n_rx_ss-1], [base = ((it * ns0 + is) * ng) + g],
-                 and [Array.length f_factors = n_rx_ss * nt * ns0 * ng]. *)
               let err =
                 if sig_inf_val <= 0.0
                 then (
-                  Array.unsafe_set f_factors dst_idx 1.0;
+                  f_factors.(dst_idx) <- 1.0;
                   None)
                 else if sig_val <= 0.0
                 then (
@@ -385,7 +379,7 @@ let merge_temp_blocks
                         ~t_idx:(it : int)
                         ~s0_idx:(is : int)
                         ~group:(g : int)];
-                    Array.unsafe_set f_factors dst_idx v;
+                    f_factors.(dst_idx) <- v;
                     None))
                 else (
                   let ratio = sig_val /. sig_inf_val in
@@ -416,10 +410,9 @@ let merge_temp_blocks
                           ~t_idx:(it : int)
                           ~s0_idx:(is : int)
                           ~group:(g : int)]);
-                    Array.unsafe_set f_factors dst_idx ratio;
+                    f_factors.(dst_idx) <- ratio;
                     None))
               in
-              (* -------------------------- UNSAFE -------------------------- *)
               err)
           in
           let mutable f_err = None in

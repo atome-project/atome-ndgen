@@ -10,6 +10,7 @@ open Import
 (* - exceptions section - *)
 
 exception Pipeline_config_error of Atome_error.Pipeline.t
+exception Config_detail of string
 
 (* - types section - *)
 
@@ -238,9 +239,10 @@ let load_build_config_json ?(log = Atome_log.noop) path
       | Some alpha_h, Some lambda_h_s_inv -> { alpha_h; lambda_h_s_inv }
       | None, None -> default_ans51_decay_heat
       | _ ->
-        failwith
-          "decay_heat_alpha and decay_heat_lambda_s_inv must both be present or both \
-           omitted"
+        raise
+          (Config_detail
+             "decay_heat_alpha and decay_heat_lambda_s_inv must both be present or both \
+              omitted")
     in
     let region_spectra =
       match U.member "region_spectra" j with
@@ -249,13 +251,14 @@ let load_build_config_json ?(log = Atome_log.noop) path
         List.map
           (fun (reg, v) -> reg, U.to_list v |> List.map U.to_float |> Array.of_list)
           pairs
-      | _ -> failwith "region_spectra must be a JSON object"
+      | _ -> raise (Config_detail "region_spectra must be a JSON object")
     in
     let kappa_capture_ev_by_zai =
       match U.member "kappa_capture_ev" j with
       | `Null -> []
       | `Assoc pairs -> List.map (fun (zs, v) -> int_of_string zs, U.to_float v) pairs
-      | _ -> failwith "kappa_capture_ev must be a JSON object keyed by ZAI string"
+      | _ ->
+        raise (Config_detail "kappa_capture_ev must be a JSON object keyed by ZAI string")
     in
     let transmutation_entries =
       match U.member "transmutation_branching" j with
@@ -275,7 +278,7 @@ let load_build_config_json ?(log = Atome_log.noop) path
             | `List xs -> List.map U.to_float xs |> Array.of_list
             | `Float f -> [| f |]
             | `Int i -> [| float_of_int i |]
-            | _ -> failwith "isomeric_ratios must be float or float list"
+            | _ -> raise (Config_detail "isomeric_ratios must be float or float list")
           in
           { parent_zai; rx_id; target_zai; ratios })
     in
@@ -358,7 +361,9 @@ let load_build_config_json ?(log = Atome_log.noop) path
             |> U.to_list
             |> List.map (function
               | `List [ z; d ] -> U.to_int z, U.to_float d
-              | _ -> failwith "region_mixtures nuclides entries must be [zai, density]")
+              | _ ->
+                raise
+                  (Config_detail "region_mixtures nuclides entries must be [zai, density]"))
           in
           region, temp_k, nuclides
         in
@@ -416,6 +421,8 @@ let load_build_config_json ?(log = Atome_log.noop) path
     Error
       (Atome_error.App.Pipeline
          (Config_json_error { path; detail = Atome_error.Pipeline.to_string err }))
+  | Config_detail detail ->
+    Error (Atome_error.App.Pipeline (Config_json_error { path; detail }))
   | exn ->
     Error
       (Atome_error.App.Pipeline

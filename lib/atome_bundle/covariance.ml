@@ -420,20 +420,19 @@ let log_tape_warning ~log ~path (w : Errorr.warning) =
 let frobenius (a : float array) = F.to_float (F.sqrt (frobenius_sq_u a))
 
 (** Symmetric eigendecomposition [A = V diag(w) V^T] via [tred2] + [tql2] on
-    [(a0 + a0^T)/2]. *)
+    [(a0 + a0^T)/2]. Returns [Error (Ql_did_not_converge _)] on non-finite input or if QL
+    iteration fails to converge. *)
 let sym_eigen (a0 : float array) n =
   check_square "Covariance.sym_eigen" a0 n;
-  if n = 0
-  then [||], [||]
+  if not (Checks.all_finite a0)
+  then Error (Atome_error.Covariance.Ql_did_not_converge n)
+  else if n = 0
+  then Ok ([||], [||])
   else if n = 1
-  then [| a0.(0) |], [| 1.0 |]
+  then Ok ([| a0.(0) |], [| 1.0 |])
   else (
-    try sym_eigen_mut (symmetrize a0 n) n with
-    | Ql_failed m ->
-      failwith
-        (Printf.sprintf
-           "Covariance.sym_eigen: QL iteration did not converge (order %d)"
-           m))
+    try Ok (sym_eigen_mut (symmetrize a0 n) n) with
+    | Ql_failed m -> Error (Atome_error.Covariance.Ql_did_not_converge m))
 ;;
 
 (** Projection of [(C + C^T) / 2] on the PSD cone: negative eigenvalues are zeroed and
@@ -441,71 +440,92 @@ let sym_eigen (a0 : float array) n =
     zero do not trigger clipping when the diagonal is non-negative. *)
 let psd_clip (c : float array) n =
   check_square "Covariance.psd_clip" c n;
-  let cs = symmetrize c n in
-  (* Optimization: psd_clip mutates [Array.copy cs] via [sym_eigen_mut] directly instead
-     of re-running [symmetrize] a second time before eigendecomposition. *)
-  let w, v = if n <= 1 then sym_eigen cs n else sym_eigen_mut (Array.copy cs) n in
-  let max_abs = Array.fold_left (fun m x -> Float.max m (Float.abs x)) 0.0 w in
-  let tol = float_of_int (max n 1) *. epsilon_float *. max_abs in
-  let min_eigenvalue = Array.fold_left Float.min Float.infinity w in
-  let significant_negative = Array.exists (fun x -> x < -.tol) w in
-  let mutable diag_ok = true in
-  let wp = Array.map (fun x -> if x > 0.0 then x else 0.0) w in
-  let sqrt_wp = Array.map Float.sqrt wp in
-  (* Reuse eigenvector buffer [v] in place as [sqrt_factor = V diag(sqrt(max(w, 0)))]. *)
-  let sqrt_factor = v in
-  (* -------------------------------- UNSAFE -------------------------------- *)
-  (* SAFETY: [check_square] verified [Array.length cs = n * n]; [sqrt_factor] has length
-     [n * n], and [sqrt_wp] has length [n]. *)
-  for i = 0 to n - 1 do
-    if Array.unsafe_get cs ((i * n) + i) < 0.0 then diag_ok <- false
-  done;
-  for i = 0 to n - 1 do
-    let ri = i * n in
-    for k = 0 to n - 1 do
-      let idx = ri + k in
-      Array.unsafe_set
-        sqrt_factor
-        idx
-        (Array.unsafe_get sqrt_factor idx *. Array.unsafe_get sqrt_wp k)
-    done
-  done;
-  (* -------------------------------- UNSAFE -------------------------------- *)
-  if (not significant_negative) && diag_ok
-  then { clipped = cs; frobenius_rel = 0.0; n_negative = 0; min_eigenvalue; sqrt_factor }
+  if not (Checks.all_finite c)
+  then Error (Atome_error.Covariance.Ql_did_not_converge n)
   else (
-    let out = Array.make (n * n) 0.0 in
-    let mutable diff = 0.0 in
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    (* SAFETY: [cs], [sqrt_factor], and [out] all have length [n * n]; loop indices
-       satisfy [0 <= i, j, k < n] and [0 <= k < n * n]. *)
-    for i = 0 to n - 1 do
-      let ri = i * n in
-      for j = i to n - 1 do
-        let rj = j * n in
-        let mutable s = 0.0 in
+    let cs = symmetrize c n in
+    (* Optimization: psd_clip mutates [Array.copy cs] via [sym_eigen_mut] directly instead
+       of re-running [symmetrize] a second time before eigendecomposition. *)
+    let eig_res =
+      if n <= 1
+      then sym_eigen cs n
+      else (
+        try Ok (sym_eigen_mut (Array.copy cs) n) with
+        | Ql_failed m -> Error (Atome_error.Covariance.Ql_did_not_converge m))
+    in
+    match eig_res with
+    | Error _ as e -> e
+    | Ok (w, v) ->
+      let max_abs = Array.fold_left (fun m x -> Float.max m (Float.abs x)) 0.0 w in
+      let tol = float_of_int (max n 1) *. epsilon_float *. max_abs in
+      let min_eigenvalue = Array.fold_left Float.min Float.infinity w in
+      let significant_negative = Array.exists (fun x -> x < -.tol) w in
+      let mutable diag_ok = true in
+      let wp = Array.map (fun x -> if x > 0.0 then x else 0.0) w in
+      let sqrt_wp = Array.map Float.sqrt wp in
+      (* Reuse eigenvector buffer [v] in place as [sqrt_factor = V diag(sqrt(max(w, 0)))]. *)
+      let sqrt_factor = v in
+      (* ------------------------------ UNSAFE ------------------------------ *)
+      (* SAFETY: [check_square] verified [Array.length cs = n * n]; [sqrt_factor] has
+         length [n * n], and [sqrt_wp] has length [n]. *)
+      for i = 0 to n - 1 do
+        if Array.unsafe_get cs ((i * n) + i) < 0.0 then diag_ok <- false
+      done;
+      for i = 0 to n - 1 do
+        let ri = i * n in
         for k = 0 to n - 1 do
-          s
-          <- s
-             +. (Array.unsafe_get sqrt_factor (ri + k)
-                 *. Array.unsafe_get sqrt_factor (rj + k))
+          let idx = ri + k in
+          Array.unsafe_set
+            sqrt_factor
+            idx
+            (Array.unsafe_get sqrt_factor idx *. Array.unsafe_get sqrt_wp k)
+        done
+      done;
+      (* ------------------------------ UNSAFE ------------------------------ *)
+      if (not significant_negative) && diag_ok
+      then
+        Ok
+          { clipped = cs
+          ; frobenius_rel = 0.0
+          ; n_negative = 0
+          ; min_eigenvalue
+          ; sqrt_factor
+          }
+      else (
+        let out = Array.make (n * n) 0.0 in
+        let mutable diff = 0.0 in
+        (* ----------------------------- UNSAFE ----------------------------- *)
+        (* SAFETY: [cs], [sqrt_factor], and [out] all have length [n * n]; loop indices
+           satisfy [0 <= i, j, k < n] and [0 <= k < n * n]. *)
+        for i = 0 to n - 1 do
+          let ri = i * n in
+          for j = i to n - 1 do
+            let rj = j * n in
+            let mutable s = 0.0 in
+            for k = 0 to n - 1 do
+              s
+              <- s
+                 +. (Array.unsafe_get sqrt_factor (ri + k)
+                     *. Array.unsafe_get sqrt_factor (rj + k))
+            done;
+            Array.unsafe_set out (ri + j) s;
+            Array.unsafe_set out (rj + i) s
+          done
         done;
-        Array.unsafe_set out (ri + j) s;
-        Array.unsafe_set out (rj + i) s
-      done
-    done;
-    for k = 0 to (n * n) - 1 do
-      let d = Array.unsafe_get cs k -. Array.unsafe_get out k in
-      diff <- diff +. (d *. d)
-    done;
-    (* ------------------------------- UNSAFE ------------------------------- *)
-    let norm_c = frobenius cs in
-    { clipped = out
-    ; frobenius_rel = (if norm_c > 0.0 then Float.sqrt diff /. norm_c else 0.0)
-    ; n_negative = Array.fold_left (fun acc x -> if x < -.tol then acc + 1 else acc) 0 w
-    ; min_eigenvalue
-    ; sqrt_factor
-    })
+        for k = 0 to (n * n) - 1 do
+          let d = Array.unsafe_get cs k -. Array.unsafe_get out k in
+          diff <- diff +. (d *. d)
+        done;
+        (* ----------------------------- UNSAFE ----------------------------- *)
+        let norm_c = frobenius cs in
+        Ok
+          { clipped = out
+          ; frobenius_rel = (if norm_c > 0.0 then Float.sqrt diff /. norm_c else 0.0)
+          ; n_negative =
+              Array.fold_left (fun acc x -> if x < -.tol then acc + 1 else acc) 0 w
+          ; min_eigenvalue
+          ; sqrt_factor
+          }))
 ;;
 
 (* Cholesky and Householder LQ factoring *)
@@ -795,8 +815,9 @@ let factor_prepared (p : prepared_nuclide)
   let kept_arr = Iarray.to_array p.p_kept in
   let n = Array.length kept_arr * p.p_g in
   let c = Iarray.to_array p.p_c in
-  try
-    let cl = psd_clip c n in
+  match psd_clip c n with
+  | Error _ as e -> e
+  | Ok cl ->
     let f = factor_of_clip cl n in
     let clip_max_diag = max_diagonal cl.clipped n in
     if not (f.llt_max_abs_err <= 1e-10 *. clip_max_diag)
@@ -824,8 +845,6 @@ let factor_prepared (p : prepared_nuclide)
         ; zero_pivots = f.zero_pivots
         ; llt_max_abs_err = f.llt_max_abs_err
         }
-  with
-  | Ql_failed ord -> Error (Ql_did_not_converge ord)
 ;;
 
 (** The covariance of nuclide [zai] from its ERRORR tapes [(path, tape)]: [Ok None] when

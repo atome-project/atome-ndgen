@@ -95,20 +95,14 @@ let[@inline] [@zero_alloc] idx_flat ~nl ~nz_sec ~il ~iz ~slot =
 let[@inline] [@zero_alloc] fill_iz_group ~nz ~ngn ~nz_sec arr iz_src at_g v =
   if Array.length arr >= nz * ngn && at_g >= 0 && at_g < ngn
   then
-    if (* ------------------------------- UNSAFE ------------------------------- *)
-       (* SAFETY: Guard above guarantees [Array.length arr >= nz * ngn] and
-          [0 <= at_g < ngn]; the loop and [iz_src < nz] guard enforce
-          [0 <= iz * ngn + at_g < nz * ngn]. *)
-       nz_sec = 1 && nz > 1
+    if nz_sec = 1 && nz > 1
     then
       for iz = 0 to nz - 1 do
-        Array.unsafe_set arr ((iz * ngn) + at_g) v
+        arr.((iz * ngn) + at_g) <- v
       done
     else if iz_src >= 0 && iz_src < nz
-    then Array.unsafe_set arr ((iz_src * ngn) + at_g) v
+    then arr.((iz_src * ngn) + at_g) <- v
 ;;
-
-(* ------------------------------- UNSAFE ------------------------------- *)
 
 (** Parses one MF=1/MT=451 GENDF temperature block starting at card [start_i].
     Optimization: reuses a single growable [list_buf] across every LIST record via

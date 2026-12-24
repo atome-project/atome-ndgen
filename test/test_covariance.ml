@@ -12,6 +12,11 @@ open Atome_endf
 
 (** Stress-tests [Covariance.sym_eigen], [psd_clip], and [lower_factor_of_square_root] on
     a dense 150x150 symmetric indefinite matrix and checks 1e-12 reconstruction residuals. *)
+let unwrap_cov = function
+  | Ok x -> x
+  | Error e -> Alcotest.fail (Atome_error.Covariance.to_string e)
+;;
+
 let test_sym_eigen_large_150 () =
   let n = 150 in
   let a = Array.make (n * n) 0.0 in
@@ -29,7 +34,7 @@ let test_sym_eigen_large_150 () =
       a.((j * n) + i) <- v
     done
   done;
-  let w, v = Atome_bundle.Covariance.sym_eigen a n in
+  let w, v = unwrap_cov (Atome_bundle.Covariance.sym_eigen a n) in
   let mutable max_recon = 0.0 in
   for i = 0 to n - 1 do
     for j = i to n - 1 do
@@ -44,13 +49,19 @@ let test_sym_eigen_large_150 () =
     (Printf.sprintf "sym_eigen 150x150 reconstruction err=%.3e < 1e-12" max_recon)
     true
     (max_recon < 1e-12);
-  let cl = Atome_bundle.Covariance.psd_clip a n in
+  let cl = unwrap_cov (Atome_bundle.Covariance.psd_clip a n) in
   let l = Atome_bundle.Covariance.lower_factor_of_square_root cl.sqrt_factor n in
   let llt_err = Atome_bundle.Covariance.max_abs_llt_error l cl.clipped n in
   Alcotest.(check bool)
     (Printf.sprintf "LQ 150x150 max |L L^T - C_clip|=%.3e < 1e-12" llt_err)
     true
-    (llt_err < 1e-12)
+    (llt_err < 1e-12);
+  (match Atome_bundle.Covariance.sym_eigen [| Float.nan; 0.0; 0.0; 1.0 |] 2 with
+   | Error (Atome_error.Covariance.Ql_did_not_converge 2) -> ()
+   | _ -> Alcotest.fail "sym_eigen must reject NaN input with Ql_did_not_converge 2");
+  match Atome_bundle.Covariance.psd_clip [| Float.infinity; 0.0; 0.0; 1.0 |] 2 with
+  | Error (Atome_error.Covariance.Ql_did_not_converge 2) -> ()
+  | _ -> Alcotest.fail "psd_clip must reject non-finite input with Ql_did_not_converge 2"
 ;;
 
 (** Verifies NJOY2016 ERRORR deck generation (MF31/33/35 runs, actinide vs structural
@@ -345,7 +356,7 @@ let test_covariance_assembly () =
        "L L^T = rel_cov"
        true
        (Covariance.max_abs_llt_error c.factor c.rel_cov n <= 1e-12 *. max_diag);
-     let w, _ = Covariance.sym_eigen c.rel_cov n in
+     let w, _ = unwrap_cov (Covariance.sym_eigen c.rel_cov n) in
      Alcotest.(check bool)
        "clipped matrix PSD"
        true
@@ -623,22 +634,24 @@ let qcheck_sym_eigen_reconstructs =
     ~name:"sym_eigen: V diag(w) V^T = A, V^T V = I"
     (QCheck.make ~print:print_matrix gen_sym_matrix)
     (fun (n, a) ->
-       let w, v = Atome_bundle.Covariance.sym_eigen a n in
-       let mutable ok = true in
-       for i = 0 to n - 1 do
-         for j = 0 to n - 1 do
-           let mutable r = 0.0 in
-           let mutable o = 0.0 in
-           for k = 0 to n - 1 do
-             r <- r +. (v.((i * n) + k) *. w.(k) *. v.((j * n) + k));
-             o <- o +. (v.((k * n) + i) *. v.((k * n) + j))
-           done;
-           if Float.abs (r -. a.((i * n) + j)) > 1e-12 *. Float.max 1.0 (max_abs a)
-              || Float.abs (o -. if i = j then 1.0 else 0.0) > 1e-12
-           then ok <- false
-         done
-       done;
-       ok)
+       match Atome_bundle.Covariance.sym_eigen a n with
+       | Error _ -> false
+       | Ok (w, v) ->
+         let mutable ok = true in
+         for i = 0 to n - 1 do
+           for j = 0 to n - 1 do
+             let mutable r = 0.0 in
+             let mutable o = 0.0 in
+             for k = 0 to n - 1 do
+               r <- r +. (v.((i * n) + k) *. w.(k) *. v.((j * n) + k));
+               o <- o +. (v.((k * n) + i) *. v.((k * n) + j))
+             done;
+             if Float.abs (r -. a.((i * n) + j)) > 1e-12 *. Float.max 1.0 (max_abs a)
+                || Float.abs (o -. if i = j then 1.0 else 0.0) > 1e-12
+             then ok <- false
+           done
+         done;
+         ok)
 ;;
 
 (** Property: [psd_clip] yields an exactly symmetric matrix with PSD eigenvalues and
@@ -650,21 +663,25 @@ let qcheck_psd_clip_is_psd =
     (QCheck.make ~print:print_matrix gen_sym_matrix)
     (fun (n, a) ->
        let module C = Atome_bundle.Covariance in
-       let cl = C.psd_clip a n in
-       let w, _ = C.sym_eigen cl.clipped n in
-       let scale = Float.max 1.0 (C.frobenius a) in
-       let mutable sym = true in
-       for i = 0 to n - 1 do
-         if cl.clipped.((i * n) + i) < 0.0 then sym <- false;
-         for j = 0 to n - 1 do
-           if cl.clipped.((i * n) + j) <> cl.clipped.((j * n) + i) then sym <- false
-         done
-       done;
-       sym
-       && Array.for_all (fun x -> x >= -1e-12 *. scale) w
-       && Float.is_finite cl.frobenius_rel
-       && cl.frobenius_rel >= 0.0
-       && (cl.n_negative > 0 || cl.frobenius_rel < 1e-12))
+       match C.psd_clip a n with
+       | Error _ -> false
+       | Ok cl ->
+         (match C.sym_eigen cl.clipped n with
+          | Error _ -> false
+          | Ok (w, _) ->
+            let scale = Float.max 1.0 (C.frobenius a) in
+            let mutable sym = true in
+            for i = 0 to n - 1 do
+              if cl.clipped.((i * n) + i) < 0.0 then sym <- false;
+              for j = 0 to n - 1 do
+                if cl.clipped.((i * n) + j) <> cl.clipped.((j * n) + i) then sym <- false
+              done
+            done;
+            sym
+            && Array.for_all (fun x -> x >= -1e-12 *. scale) w
+            && Float.is_finite cl.frobenius_rel
+            && cl.frobenius_rel >= 0.0
+            && (cl.n_negative > 0 || cl.frobenius_rel < 1e-12)))
 ;;
 
 (** Property: already-PSD inputs pass through [psd_clip] unmodified within 1e-12. *)
@@ -674,12 +691,14 @@ let qcheck_psd_clip_keeps_psd =
     ~name:"PSD clip leaves PSD inputs unchanged within 1e-12"
     (QCheck.make ~print:print_matrix gen_psd_matrix)
     (fun (n, a) ->
-       let cl = Atome_bundle.Covariance.psd_clip a n in
-       let mutable d = 0.0 in
-       for k = 0 to Array.length cl.clipped - 1 do
-         d <- Float.max d (Float.abs (cl.clipped.(k) -. a.(k)))
-       done;
-       d <= 1e-12 *. Float.max 1.0 (max_abs a) && cl.frobenius_rel <= 1e-12)
+       match Atome_bundle.Covariance.psd_clip a n with
+       | Error _ -> false
+       | Ok cl ->
+         let mutable d = 0.0 in
+         for k = 0 to Array.length cl.clipped - 1 do
+           d <- Float.max d (Float.abs (cl.clipped.(k) -. a.(k)))
+         done;
+         d <= 1e-12 *. Float.max 1.0 (max_abs a) && cl.frobenius_rel <= 1e-12)
 ;;
 
 (** Property: both [factor_of_clip] and [lower_factor_of_square_root] yield lower
@@ -693,21 +712,23 @@ let qcheck_factor_reproduces_clip =
        (QCheck.Gen.oneof [ gen_sym_matrix; gen_psd_matrix ]))
     (fun (n, a) ->
       let module C = Atome_bundle.Covariance in
-      let cl = C.psd_clip a n in
-      let f = C.factor_of_clip cl n in
-      let mutable lower = true in
-      for i = 0 to n - 1 do
-        for j = i + 1 to n - 1 do
-          if f.l.((i * n) + j) <> 0.0 then lower <- false
-        done
-      done;
-      let err = C.max_abs_llt_error f.l cl.clipped n in
-      let qr = C.lower_factor_of_square_root cl.sqrt_factor n in
-      let tol = 1e-12 *. Float.max 1.0 (C.max_diagonal cl.clipped n) in
-      lower
-      && err = f.llt_max_abs_err
-      && err <= tol
-      && C.max_abs_llt_error qr cl.clipped n <= tol)
+      match C.psd_clip a n with
+      | Error _ -> false
+      | Ok cl ->
+        let f = C.factor_of_clip cl n in
+        let mutable lower = true in
+        for i = 0 to n - 1 do
+          for j = i + 1 to n - 1 do
+            if f.l.((i * n) + j) <> 0.0 then lower <- false
+          done
+        done;
+        let err = C.max_abs_llt_error f.l cl.clipped n in
+        let qr = C.lower_factor_of_square_root cl.sqrt_factor n in
+        let tol = 1e-12 *. Float.max 1.0 (C.max_diagonal cl.clipped n) in
+        lower
+        && err = f.llt_max_abs_err
+        && err <= tol
+        && C.max_abs_llt_error qr cl.clipped n <= tol)
 ;;
 
 (** Verifies [Covariance.attach_covariances] round-trips Schema 2.0.0 covariances,
