@@ -356,35 +356,6 @@ let build_unweighted_weights ~g ~(bounds : float array) (ek : float array) =
   weights
 ;;
 
-let build_flux_weights
-  ~(ctx_opt : weight_context option)
-  ~g
-  ~(bounds : float array)
-  ~(group_phi : float array)
-  (ek : float array)
-  =
-  match ctx_opt with
-  | None -> build_unweighted_weights ~g ~bounds ek
-  | Some ctx ->
-    let iwt4 = ctx.iwt4 in
-    let nbins = max 0 (Array.length ek - 1) in
-    let weights = Array.make (g * nbins) 0.0 in
-    for grp = 0 to g - 1 do
-      let denom = group_phi.(grp) in
-      if denom > 0.0
-      then (
-        let e_hi = bounds.(grp) in
-        let e_lo = bounds.(grp + 1) in
-        let row_off = grp * nbins in
-        for k = 0 to nbins - 1 do
-          let lo = Float.max e_lo ek.(k) in
-          let hi = Float.min e_hi ek.(k + 1) in
-          if hi > lo then weights.(row_off + k) <- integrate_flux ~iwt4 lo hi /. denom
-        done)
-    done;
-    weights
-;;
-
 let build_rel_weights
   ~(ctx_opt : weight_context option)
   ~mt
@@ -398,7 +369,6 @@ let build_rel_weights
   | None -> build_unweighted_weights ~g ~bounds ek
   | Some ctx ->
     let sr_opt = get_group_xs ~ctx ~g ~bounds ~group_phi ~cache:group_xs_cache mt in
-    let iwt4 = ctx.iwt4 in
     let nbins = max 0 (Array.length ek - 1) in
     let weights = Array.make (g * nbins) 0.0 in
     for grp = 0 to g - 1 do
@@ -407,16 +377,13 @@ let build_rel_weights
         | Some sr -> sr.(grp) > 0.0
         | None -> true
       in
-      let denom = group_phi.(grp) in
-      if active && denom > 0.0
+      if active
       then (
         let e_hi = bounds.(grp) in
         let e_lo = bounds.(grp + 1) in
         let row_off = grp * nbins in
         for k = 0 to nbins - 1 do
-          let lo = Float.max e_lo ek.(k) in
-          let hi = Float.min e_hi ek.(k + 1) in
-          if hi > lo then weights.(row_off + k) <- integrate_flux ~iwt4 lo hi /. denom
+          weights.(row_off + k) <- overlap_frac ~e_lo ~e_hi ~a:ek.(k) ~b:ek.(k + 1)
         done)
     done;
     weights
@@ -601,7 +568,7 @@ let accum_ni
     | 0 ->
       let nf = Array.length ni.f_vals in
       let lim = min nbins nf in
-      let w_phi = build_flux_weights ~ctx_opt ~g ~bounds ~group_phi ni.ek in
+      let w_phi = build_unweighted_weights ~g ~bounds ni.ek in
       let sr_opt = get_xs row_mt in
       let sc_opt = if row_mt = col_mt then sr_opt else get_xs col_mt in
       for g1 = 0 to g - 1 do

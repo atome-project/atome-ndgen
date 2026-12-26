@@ -2419,7 +2419,7 @@ let test_v8_unit_base_and_errorr_npend0 () =
   let e_hi_b = 820850.0 in
   let e_nc_b = 790713.8 in
   let bounds_b10 = [| e_hi_b; e_lo_b |] in
-  let f_phi_b = log (e_hi_b /. e_nc_b) /. log (e_hi_b /. e_lo_b) in
+  let f_phi_b = (e_hi_b -. e_nc_b) /. (e_hi_b -. e_lo_b) in
   let ctx_b10 : Errorr_native.weight_context =
     { iwt4
     ; broadened_t0 = None
@@ -2498,7 +2498,8 @@ let test_v8_unit_base_and_errorr_npend0 () =
        rel_err)
     true
     (rel_err < 0.02);
-  (* (d) ERRORR resonant MT=102 uses iwt=4 flux weighting (not broadened_t0 spikes). *)
+  (* (d) ERRORR resonant MT=102 uses flat-in-group GENDF weights (not broadened_t0
+     spikes). *)
   let bounds_na = [| 2.0e7; 5.0e6; 200.0; 100.0 |] in
   let cap_pw : Reconr.pointwise_xs =
     { energies_ev = [| 100.0; 149.9; 150.0; 175.0; 200.0 |]
@@ -2573,13 +2574,13 @@ let test_v8_unit_base_and_errorr_npend0 () =
         }
       ]
   in
-  let w0 = log (150.0 /. 100.0) /. log (200.0 /. 100.0) in
-  let w1 = log (200.0 /. 150.0) /. log (200.0 /. 100.0) in
+  let w0 = 0.5 in
+  let w1 = 0.5 in
   let exp_na_var = (w0 *. w0 *. 0.01) +. (w1 *. w1 *. 1.0) in
   let b102 = find_blk t_na 102 102 in
   let b16 = find_blk t_na 16 16 in
   Alcotest.(check (float 1e-6))
-    "MT=102 flux-weighted Var(102,102) ignores broadened_t0 spike"
+    "MT=102 flat-in-group Var(102,102) ignores broadened_t0 spike"
     exp_na_var
     b102.matrix.(8);
   Alcotest.(check (float 1e-12))
