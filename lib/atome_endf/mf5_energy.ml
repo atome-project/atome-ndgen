@@ -62,15 +62,58 @@ let eval_tab1_or_clamp (t : Endf_tab.tab1) x =
     | Error _ -> 0.0)
 ;;
 
+let eval_tab2_clamped (tab2 : Endf_tab.tab2) ~e_in ~e_out =
+  let eval_child_zero_outside (t : Endf_tab.tab1) x =
+    let nx = Array.length t.x in
+    if nx = 0 || x < t.x.(0) || x > t.x.(nx - 1)
+    then 0.0
+    else (
+      match Endf_tab.eval_tab1 t x with
+      | Ok v -> Float.max 0.0 v
+      | Error _ -> 0.0)
+  in
+  let nz = Array.length tab2.z in
+  if nz = 0
+  then 0.0
+  else if nz = 1 || e_in <= tab2.z.(0)
+  then eval_child_zero_outside tab2.tables.(0) e_out
+  else if e_in >= tab2.z.(nz - 1)
+  then eval_child_zero_outside tab2.tables.(nz - 1) e_out
+  else (
+    match Endf_tab.find_bracket tab2.z e_in with
+    | None -> 0.0
+    | Some lo ->
+      let z0 = tab2.z.(lo) in
+      let z1 = tab2.z.(lo + 1) in
+      let y0 = eval_child_zero_outside tab2.tables.(lo) e_out in
+      let y1 = eval_child_zero_outside tab2.tables.(lo + 1) e_out in
+      let right_knot_1based = lo + 2 in
+      let n_reg = Array.length tab2.regions in
+      let mutable r = 0 in
+      let mutable law = Endf_tab.Lin_lin in
+      while r < n_reg do
+        if tab2.regions.(r).nbt >= right_knot_1based
+        then (
+          law <- tab2.regions.(r).law;
+          r <- n_reg)
+        else r <- r + 1
+      done;
+      let res =
+        match law with
+        | Endf_tab.Histogram -> y0
+        | Endf_tab.Lin_log when e_in > 0.0 && z0 > 0.0 && z1 > z0 ->
+          y0 +. ((y1 -. y0) *. (log (e_in /. z0) /. log (z1 /. z0)))
+        | _ -> if z1 > z0 then y0 +. ((y1 -. y0) *. ((e_in -. z0) /. (z1 -. z0))) else y0
+      in
+      Float.max 0.0 res)
+;;
+
 let eval_law (law : energy_law) ~e_in ~e_out =
   if e_out < 0.0
   then 0.0
   else (
     match law with
-    | Tabulated_lf1 tab2 ->
-      (match Endf_tab.eval_tab2 tab2 e_in e_out with
-       | Ok v -> Float.max 0.0 v
-       | Error _ -> 0.0)
+    | Tabulated_lf1 tab2 -> eval_tab2_clamped tab2 ~e_in ~e_out
     | General_evap_lf5 { u; theta; g } ->
       let th = eval_tab1_or_clamp theta e_in in
       if th <= 0.0 || e_out > e_in -. u

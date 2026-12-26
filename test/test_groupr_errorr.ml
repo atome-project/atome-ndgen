@@ -630,6 +630,19 @@ let test_real_endf_pu241_integration () =
             Array.iter
               (fun v -> Alcotest.(check bool) "P0 >= 0" true (v >= 0.0))
               p0.values;
+            Array.iteri
+              (fun l (csr : Types.csr_matrix) ->
+                for dst = 0 to csr.n_rows - 1 do
+                  for k = csr.indptr.(dst) to csr.indptr.(dst + 1) - 1 do
+                    let src = csr.indices.(k) in
+                    let v = csr.values.(k) in
+                    Alcotest.(check bool)
+                      (Printf.sprintf "no upscatter l=%d (%d->%d)" l src dst)
+                      false
+                      (src > dst && abs_float v > 0.0)
+                  done
+                done)
+              nuc.scatter_l;
             Alcotest.(check int) "1 covariance block" 1 (Array.length b.covariances);
             let cov = b.covariances.(0) in
             Alcotest.(check int) "cov ZAI" 942410 (Nuclide_id.to_int cov.zai);
@@ -919,6 +932,257 @@ let test_groupr_parity_physics_fixes () =
       (gn.nu_prompt.(0) < mid_nu)
 ;;
 
+let test_groupr_upscatter_p1_mf6_chi_fixes () =
+  let zai =
+    match Nuclide_id.make ~z:42 ~a:95 ~isomer:0 with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Atome_error.Nuclide_id.to_string e)
+  in
+  let mk_tab1_const lo hi y : Endf_tab.tab1 =
+    { Endf_tab.c1 = 0.0
+    ; c2 = 0.0
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+    ; x = [| lo; hi |]
+    ; y = [| y; y |]
+    }
+  in
+  (* 1. MF=6 LAW=1 with upscatter (e_out > e_in) clamped when allow_upscatter=false, and
+        linear e_in interpolation between bracketing tables. *)
+  let mf6_law1 : Mf6_correlated.mf6_section =
+    { mt = 91
+    ; frame_lab = true
+    ; products =
+        [| { zap = 1.0
+           ; awp = 1.0
+           ; lip = 0
+           ; law = 1
+           ; yield = mk_tab1_const 1.0e4 2.0e7 1.0
+           ; data =
+               Mf6_correlated.Continuum_law1
+                 { lang = 1
+                 ; lep = 2
+                 ; entries =
+                     [| { e_in_ev = 1.0e5
+                        ; nd = 0
+                        ; e_out_ev = [| 2.0e6; 3.0e6 |]
+                        ; b_coeffs = [| [| 1.0; 0.3 |]; [| 1.0; 0.3 |] |]
+                        }
+                      ; { e_in_ev = 1.0e7
+                        ; nd = 0
+                        ; e_out_ev = [| 5.0e4; 8.0e4 |]
+                        ; b_coeffs = [| [| 1.0; 0.1 |]; [| 1.0; 0.1 |] |]
+                        }
+                     |]
+                 }
+           }
+        |]
+    }
+  in
+  let bounds_4g = [| 1.0e7; 1.0e6; 1.0e5; 1.0e4; 1.0e3 |] in
+  let tm_mid =
+    Mf6_correlated.transfer_moments mf6_law1 ~e_in_ev:5.05e6 ~bounds_ev:bounds_4g ~max_l:1
+  in
+  (* At midpoint between 1e5 (lands in grp 0: 1e6..1e7) and 1e7 (lands in grp 2:
+     1e4..1e5), both groups must receive ~0.5 weight. *)
+  Alcotest.(check bool)
+    "MF=6 LAW=1 e_in interpolation blends grp 0"
+    true
+    (tm_mid.(0).(0) > 0.3 && tm_mid.(0).(0) < 0.7);
+  Alcotest.(check bool)
+    "MF=6 LAW=1 e_in interpolation blends grp 2"
+    true
+    (tm_mid.(0).(2) > 0.3 && tm_mid.(0).(2) < 0.7);
+  let mf3_91 : Mf3_xs.mf3_section =
+    { mt = 91
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table = mk_tab1_const 1.0e3 1.0e7 2.0
+    }
+  in
+  let es_4g = [| 1.0e3; 1.0e4; 1.0e5; 1.0e6; 1.0e7 |] in
+  let xs_4g : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_4g; sigma_b = Array.make 5 10.0 }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_4g; sigma_b = Array.make 5 6.0 }
+    ; capture = { energies_ev = es_4g; sigma_b = Array.make 5 2.0 }
+    ; fission = { energies_ev = es_4g; sigma_b = Array.make 5 0.0 }
+    ; other = { energies_ev = es_4g; sigma_b = Array.make 5 2.0 }
+    }
+  in
+  let cfg_4g : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array bounds_4g
+    ; legendre_order_max = 1
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
+    ; temps_k = [| Units.kelvin 300.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10; 10.0 |]
+    }
+  in
+  let ni_up : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 94.0
+    ; temps = [| { temp_k = Units.kelvin 300.0; xs = xs_4g; urr_tables = [||] } |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = [ mf6_law1 ]
+    }
+  in
+  (match
+     Groupr.collapse_nuclide ~allow_upscatter:false ~mf3:[ mf3_91 ] ~cfg:cfg_4g ni_up
+   with
+   | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+   | Ok gn ->
+     Array.iteri
+       (fun l (csr : Gendf.csr_scatter) ->
+         for dst = 0 to csr.n_rows - 1 do
+           for k = csr.indptr.(dst) to csr.indptr.(dst + 1) - 1 do
+             let src = csr.indices.(k) in
+             let v = csr.values.(k) in
+             Alcotest.(check bool)
+               (Printf.sprintf "allow_upscatter=false l=%d (%d->%d)" l src dst)
+               false
+               (src > dst && abs_float v > 0.0)
+           done
+         done)
+       gn.scatter_l);
+  (* 2. MF=6 LAW=2 (lang=0, isotropic) discrete inelastic (MT=51, Q=-1 MeV) downscatters
+     0->1. *)
+  let mf3_51 : Mf3_xs.mf3_section =
+    { mt = 51
+    ; qm_ev = Units.ev (-1.0e6)
+    ; qi_ev = Units.ev (-1.0e6)
+    ; lr = 0
+    ; table = mk_tab1_const 1.01e6 1.0e7 2.0
+    }
+  in
+  let mf6_law2 : Mf6_correlated.mf6_section =
+    { mt = 51
+    ; frame_lab = false
+    ; products =
+        [| { zap = 1.0
+           ; awp = 1.0
+           ; lip = 0
+           ; law = 2
+           ; yield = mk_tab1_const 1.01e6 1.0e7 1.0
+           ; data = Mf6_correlated.Two_body_law2 { lang = 0; entries = [| 1.0e6, [||] |] }
+           }
+        |]
+    }
+  in
+  let csr_l2 =
+    Groupr.elastic_transfer_csr
+      ~awr:55.0
+      ~max_l:1
+      ~bounds_ev:bounds_4g
+      ~flux:(Array.make 4 1.0)
+      ~sigma_el:{ Reconr.energies_ev = [| 1.0e3; 1.0e7 |]; sigma_b = [| 0.0; 0.0 |] }
+      ~mf4_el:None
+      ~mf6_sections:[ mf6_law2 ]
+      ~mf3:[ mf3_51 ]
+      ()
+  in
+  let p0_l2 = csr_l2.(0) in
+  let mutable ds_0_to_1 = 0.0 in
+  for k = p0_l2.indptr.(1) to p0_l2.indptr.(2) - 1 do
+    if p0_l2.indices.(k) = 0 then ds_0_to_1 <- ds_0_to_1 +. p0_l2.values.(k)
+  done;
+  Alcotest.(check bool) "MF=6 LAW=2 MT=51 downscatters 0->1" true (ds_0_to_1 > 0.0);
+  (* 3. p1_out_scatter populates f_factors[p1_transport]: 1.0 at inf, differs from f_total
+     at finite s0. *)
+  let es_res = [| 1.0e3; 5.0e3; 5.05e3; 5.1e3; 1.0e4 |] in
+  let el_res = [| 5.0; 5.0; 50.0; 5.0; 5.0 |] in
+  let cap_res = [| 1.0; 1.0; 10.0; 1.0; 1.0 |] in
+  let tot_res = Array.init 5 (fun i -> el_res.(i) +. cap_res.(i)) in
+  let xs_res : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_res; sigma_b = tot_res }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_res; sigma_b = el_res }
+    ; capture = { energies_ev = es_res; sigma_b = cap_res }
+    ; fission = { energies_ev = es_res; sigma_b = Array.make 5 0.0 }
+    ; other = { energies_ev = es_res; sigma_b = Array.make 5 0.0 }
+    }
+  in
+  let cfg_p1 : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array [| 1.0e4; 1.0e3 |]
+    ; legendre_order_max = 1
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
+    ; temps_k = [| Units.kelvin 300.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10; 10.0 |]
+    }
+  in
+  let ni_p1 : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 2.0
+    ; temps = [| { temp_k = Units.kelvin 300.0; xs = xs_res; urr_tables = [||] } |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  (match Groupr.collapse_nuclide ~cfg:cfg_p1 ni_p1 with
+   | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+   | Ok gn ->
+     Alcotest.(check bool)
+       "scatter_l[1] nonzero"
+       true
+       (Array.length gn.scatter_l.(1).values > 0);
+     (* f_factors layout: [rx_ss * n_t * n_s0 * g]; n_t=1, n_s0=2, g=1 *)
+     let f_tot_s0 = gn.f_factors.((0 * 2) + 1) in
+     let f_p1_inf = gn.f_factors.((4 * 2) + 0) in
+     let f_p1_s0 = gn.f_factors.((4 * 2) + 1) in
+     Alcotest.(check (float 1e-12)) "f_p1 at (T0, inf) == 1.0" 1.0 f_p1_inf;
+     Alcotest.(check bool)
+       "f_p1 finite positive"
+       true
+       (Float.is_finite f_p1_s0 && f_p1_s0 > 0.0);
+     Alcotest.(check bool)
+       "f_p1 differs from f_total at finite s0"
+       true
+       (abs_float (f_p1_s0 -. f_tot_s0) > 1e-6));
+  (* 4. Mf5_energy Tabulated_lf1 handles different e_out domains and clamps e_in. *)
+  let t_lo = mk_tab1_const 0.0 5.0e6 0.2 in
+  let t_hi = mk_tab1_const 0.0 1.0e7 0.1 in
+  let tab2 : Endf_tab.tab2 =
+    { Endf_tab.c1 = 0.0
+    ; c2 = 0.0
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+    ; z = [| 1.0e6; 1.0e7 |]
+    ; tables = [| t_lo; t_hi |]
+    }
+  in
+  let sec_lf1 : Mf5_energy.mf5_section =
+    { mt = 18
+    ; subsections =
+        [| { lf = 1
+           ; p_e = mk_tab1_const 0.0 2.0e7 1.0
+           ; law = Mf5_energy.Tabulated_lf1 tab2
+           }
+        |]
+    }
+  in
+  let v_mid = Mf5_energy.eval_spectrum sec_lf1 ~e_in_ev:5.5e6 ~e_out_ev:7.0e6 in
+  Alcotest.(check (float 1e-9))
+    "LF=1 mid e_in at e_out=7MeV interpolates 0 and 0.1"
+    0.05
+    v_mid;
+  let v_lo_clamp = Mf5_energy.eval_spectrum sec_lf1 ~e_in_ev:1.0e5 ~e_out_ev:2.0e6 in
+  Alcotest.(check (float 1e-9)) "LF=1 clamps low e_in" 0.2 v_lo_clamp;
+  let v_hi_clamp = Mf5_energy.eval_spectrum sec_lf1 ~e_in_ev:2.0e7 ~e_out_ev:7.0e6 in
+  Alcotest.(check (float 1e-9)) "LF=1 clamps high e_in" 0.1 v_hi_clamp
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -942,5 +1206,9 @@ let suite =
       "groupr_parity_physics_fixes"
       `Quick
       test_groupr_parity_physics_fixes
+  ; Alcotest.test_case
+      "groupr_upscatter_p1_mf6_chi_fixes"
+      `Quick
+      test_groupr_upscatter_p1_mf6_chi_fixes
   ]
 ;;

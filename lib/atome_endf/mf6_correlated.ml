@@ -250,50 +250,68 @@ let transfer_moments
     in
     (match prod.data with
      | Continuum_law1 { lang; entries; _ } when Array.length entries > 0 ->
-       let best =
-         Array.fold_left
-           (fun acc (en : cont_energy_entry) ->
-             if abs_float (en.e_in_ev -. e_in_ev) < abs_float (acc.e_in_ev -. e_in_ev)
-             then en
-             else acc)
-           entries.(0)
-           entries
+       let ne = Array.length entries in
+       let lo, hi, frac =
+         if ne = 1 || e_in_ev <= entries.(0).e_in_ev
+         then 0, 0, 0.0
+         else if e_in_ev >= entries.(ne - 1).e_in_ev
+         then ne - 1, ne - 1, 0.0
+         else (
+           let mutable l_idx = 0 in
+           let mutable h_idx = ne - 1 in
+           while h_idx - l_idx > 1 do
+             let mid = (l_idx + h_idx) lsr 1 in
+             if entries.(mid).e_in_ev <= e_in_ev then l_idx <- mid else h_idx <- mid
+           done;
+           let dz = entries.(h_idx).e_in_ev -. entries.(l_idx).e_in_ev in
+           let f = if dz > 0.0 then (e_in_ev -. entries.(l_idx).e_in_ev) /. dz else 0.0 in
+           l_idx, h_idx, f)
        in
-       let nep = Array.length best.e_out_ev in
-       let mutable sum0 = 0.0 in
-       for j = 0 to nep - 1 do
-         let e_out = best.e_out_ev.(j) in
-         let bc = best.b_coeffs.(j) in
-         let f0 = if Array.length bc > 0 then Float.max 0.0 bc.(0) else 0.0 in
-         let de =
-           if nep <= 1
-           then 1.0
-           else if j = 0
-           then 0.5 *. (best.e_out_ev.(1) -. best.e_out_ev.(0))
-           else if j = nep - 1
-           then 0.5 *. (best.e_out_ev.(nep - 1) -. best.e_out_ev.(nep - 2))
-           else 0.5 *. (best.e_out_ev.(j + 1) -. best.e_out_ev.(j - 1))
-         in
-         let w = f0 *. de in
-         match find_group bounds_ev e_out with
-         | None -> ()
-         | Some dst ->
-           out.(0).(dst) <- out.(0).(dst) +. w;
-           sum0 <- sum0 +. w;
-           if lang = 1
-           then
-             for l = 1 to min (max 0 max_l) (Array.length bc - 1) do
-               out.(l).(dst) <- out.(l).(dst) +. (bc.(l) *. de)
-             done
-       done;
-       if sum0 > 0.0
-       then (
-         let scale = mult /. sum0 in
-         for l = 0 to Array.length out - 1 do
-           for dst = 0 to g - 1 do
-             out.(l).(dst) <- out.(l).(dst) *. scale
-           done
-         done)
+       let n_l = Array.length out in
+       let tmp = Array.make (n_l * g) 0.0 in
+       let accum_entry (en : cont_energy_entry) ~weight =
+         if weight > 0.0
+         then (
+           Array.fill tmp 0 (n_l * g) 0.0;
+           let nep = Array.length en.e_out_ev in
+           let mutable sum0 = 0.0 in
+           for j = 0 to nep - 1 do
+             let e_out = en.e_out_ev.(j) in
+             let bc = en.b_coeffs.(j) in
+             let f0 = if Array.length bc > 0 then Float.max 0.0 bc.(0) else 0.0 in
+             let de =
+               if nep <= 1
+               then 1.0
+               else if j = 0
+               then 0.5 *. (en.e_out_ev.(1) -. en.e_out_ev.(0))
+               else if j = nep - 1
+               then 0.5 *. (en.e_out_ev.(nep - 1) -. en.e_out_ev.(nep - 2))
+               else 0.5 *. (en.e_out_ev.(j + 1) -. en.e_out_ev.(j - 1))
+             in
+             let w = f0 *. de in
+             match find_group bounds_ev e_out with
+             | None -> ()
+             | Some dst ->
+               tmp.(dst) <- tmp.(dst) +. w;
+               sum0 <- sum0 +. w;
+               if lang = 1
+               then
+                 for l = 1 to min (max 0 max_l) (Array.length bc - 1) do
+                   tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (bc.(l) *. de)
+                 done
+           done;
+           if sum0 > 0.0
+           then (
+             let scale = weight /. sum0 in
+             for l = 0 to n_l - 1 do
+               let off = l * g in
+               for dst = 0 to g - 1 do
+                 out.(l).(dst) <- out.(l).(dst) +. (tmp.(off + dst) *. scale)
+               done
+             done))
+       in
+       accum_entry entries.(lo) ~weight:(mult *. (1.0 -. frac));
+       if hi <> lo && frac > 0.0 then accum_entry entries.(hi) ~weight:(mult *. frac)
      | _ ->
        (match find_group bounds_ev e_in_ev with
         | Some dst -> out.(0).(dst) <- mult
