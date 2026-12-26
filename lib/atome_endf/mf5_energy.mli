@@ -34,12 +34,14 @@ type energy_law =
       ; tm : Endf_tab.tab1
       }
 
+(** One partial secondary energy distribution subsection with fractional yield [p_e]. *)
 type subsection =
   { lf : int
   ; p_e : Endf_tab.tab1
   ; law : energy_law
   }
 
+(** Parsed ENDF-6 [MF=5] secondary energy distribution section for one [MT]. *)
 type mf5_section =
   { mt : int
   ; subsections : subsection array

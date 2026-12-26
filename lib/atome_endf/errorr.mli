@@ -56,6 +56,7 @@ type warning =
       ; mt : int
       }
 
+(** Parsed [ERRORR] multigroup covariance tape for one material and temperature. *)
 type tape =
   { mat : int
   ; za : int

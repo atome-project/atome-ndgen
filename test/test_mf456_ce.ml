@@ -7,6 +7,8 @@ open Atome_units
 open Atome_endf
 open Atome_bundle
 
+(* - tests section - *)
+
 let test_mf1_nubar_and_mf456 () =
   (* MF=1/MT=452 polynomial nubar(E) = 2.4 + 1e-7 * E *)
   let nu_tape =
@@ -432,6 +434,8 @@ let test_physics_watt_mixed_lang1_and_ldg () =
   | Ok _ -> Alcotest.fail "expected 1 MF=6 LAW=-5 section"
   | Error e -> Alcotest.fail (Atome_error.Mf456.to_string e)
 ;;
+
+(* - suite section - *)
 
 let suite =
   [ Alcotest.test_case "mf1_nubar_and_mf456" `Quick test_mf1_nubar_and_mf456

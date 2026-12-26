@@ -304,12 +304,11 @@ let kalbach_slope_a ~(e_in_ev : float) ~(e_out_ev : float) ~(z : float) ~(a : fl
 ;;
 
 (** Analytic Legendre moments [M_l = integral_{-1}^1 P_l(mu) f_KM(mu) dmu] for
-    Kalbach-Mann ([LANG=2]) angular distributions. *)
-let kalbach_moments ~(a : float) ~(r : float) ~(max_l : int) : float array =
-  let n_l = max 0 max_l + 1 in
-  let out = Array.make n_l 0.0 in
-  out.(0) <- 1.0;
-  if max_l >= 1
+    Kalbach-Mann ([LANG=2]) angular distributions, written into preallocated [out]. *)
+let kalbach_moments_into ~(out : float array) ~(a : float) ~(r : float) ~(max_l : int) =
+  let n_l = Array.length out in
+  if n_l > 0 then out.(0) <- 1.0;
+  if max_l >= 1 && n_l >= 2
   then (
     let r1, r2, r3 =
       if a <= 1e-6
@@ -329,20 +328,19 @@ let kalbach_moments ~(a : float) ~(r : float) ~(max_l : int) : float array =
         v1, v2, v3)
     in
     out.(1) <- r *. r1;
-    if max_l >= 2 then out.(2) <- r2;
-    if max_l >= 3 then out.(3) <- r *. r3;
+    if max_l >= 2 && n_l >= 3 then out.(2) <- r2;
+    if max_l >= 3 && n_l >= 4 then out.(3) <- r *. r3;
     if max_l >= 4 && a > 1e-2
     then (
       let inv_a = 1.0 /. a in
       let mutable r_prev2 = r2 in
       let mutable r_prev1 = r3 in
-      for l = 4 to max_l do
+      for l = 4 to min max_l (n_l - 1) do
         let rl = r_prev2 -. (float_of_int ((2 * l) - 1) *. inv_a *. r_prev1) in
         out.(l) <- (if l land 1 = 1 then r *. rl else rl);
         r_prev2 <- r_prev1;
         r_prev1 <- rl
-      done));
-  out
+      done))
 ;;
 
 (** Overflow-safe Kalbach-Mann angular PDF [f_KM(mu)] normalized on [[-1, 1]]. *)
@@ -421,6 +419,7 @@ let transfer_moments
        in
        let n_l = Array.length out in
        let tmp = Array.make (n_l * g) 0.0 in
+       let mom_buf = Array.make n_l 0.0 in
        let accum_entry
          ~e_query
          ~(ub_map : (float * float) option)
@@ -498,9 +497,9 @@ let transfer_moments
                      sum0 <- sum0 +. w;
                      if max_l >= 1
                      then (
-                       let mom = kalbach_moments ~a:a_km ~r ~max_l in
+                       kalbach_moments_into ~out:mom_buf ~a:a_km ~r ~max_l;
                        for l = 1 to max_l do
-                         tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom.(l))
+                         tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom_buf.(l))
                        done)))
                else (
                  match find_group bounds_ev e_out with
@@ -538,9 +537,9 @@ let transfer_moments
                      sum0 <- sum0 +. w;
                      if max_l >= 1
                      then (
-                       let mom = kalbach_moments ~a:a_km ~r ~max_l in
+                       kalbach_moments_into ~out:mom_buf ~a:a_km ~r ~max_l;
                        for l = 1 to max_l do
-                         tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom.(l))
+                         tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom_buf.(l))
                        done)))
                else (
                  match find_group bounds_ev e_out with
@@ -688,10 +687,10 @@ let transfer_moments
                                      ~a:a_f
                                  else 0.0
                                in
-                               let mom = kalbach_moments ~a:a_m ~r:r_m ~max_l in
+                               kalbach_moments_into ~out:mom_buf ~a:a_m ~r:r_m ~max_l;
                                for l = 1 to max_l do
                                  tmp.((l * g) + dst)
-                                 <- tmp.((l * g) + dst) +. (w_seg *. mom.(l))
+                                 <- tmp.((l * g) + dst) +. (w_seg *. mom_buf.(l))
                                done)
                              else if lang = 1
                              then (

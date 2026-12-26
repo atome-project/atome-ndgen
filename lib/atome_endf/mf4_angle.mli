@@ -11,6 +11,7 @@ type lct_frame =
   | Lab
   | Cm
 
+(** Legendre angular expansion coefficients at a single incident energy [eV]. *)
 type legendre_energy =
   { energy_ev : float
   ; coeffs : float array (** [a_1, a_2, ..., a_NL] (with implicit [a_0 = 1]) *)
@@ -22,6 +23,7 @@ type angle_data =
   | Tabulated of Endf_tab.tab2
   | Mixed of legendre_energy array * Endf_tab.tab2
 
+(** Parsed ENDF-6 [MF=4] angular distribution section for one reaction [MT]. *)
 type mf4_section =
   { mt : int
   ; frame : lct_frame

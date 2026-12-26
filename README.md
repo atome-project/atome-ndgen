@@ -22,7 +22,13 @@ opam install --yes . --deps-only --with-test --with-dev-setup
 
 ## Verified Baseline (`0.1.0` / `M10` + Offline Native Stack)
 
-- **Tests:** **`116/116` passing** (`make test`, covering offline native `RECONR`/`BROADR`/`PURR`/`MF=1,4,5,6`/`GROUPR`/`ERRORR_native`, `zero_alloc_unboxed_kernels` verifying 0 minor-word allocations in unboxed hot kernels, thermal `MF=7`/`THERMR`/`HEATR`/`GAMINR`, `180`-nuclide burnup inventory & GLLS posterior covariance, `Schema 3.0.0-ce` HDF5 round-trip, `build-ce`/`build-native-mg`, `Endf_record` fuzzing, Bondarenko PCHIP/PAV, `ERRORR` PSD clipping, and `Schema 2.0.0` round-trips).
+- **Tests:** **`126/126` passing** (`make test`, covering offline native `RECONR`/`BROADR`/`PURR`/`MF=1,4,5,6`/`GROUPR`/`ERRORR_native` incl. ENDF-6 unit-base interpolation, panel-split continuum quadrature, flat-in-group GENDF `ERRORR` overlap weights, `zero_alloc_unboxed_kernels`, thermal `MF=7`/`THERMR`/`HEATR`/`GAMINR`, `180`-nuclide burnup inventory & GLLS posterior covariance, `Schema 3.0.0-ce` HDF5 round-trip, `build-ce`/`build-native-mg`, `Endf_record` fuzzing, Bondarenko PCHIP/PAV, `ERRORR` PSD clipping, and `Schema 2.0.0` round-trips).
+- **External `JEFF-3.3` vs `NJOY2016` & OpenMC 0.15.3 Parity (`v8b`):**
+  - **22-nuclide ECCO-33 build (`7T × 8σ₀ + covariances`):** `3m 15s` / `841 MiB` vs `NJOY2016` `21m 22s` (**`6.6×` faster**; single-thread geomean **`1.64×` faster**).
+  - **3D 919-SA Superphénix (`spx-bench`):** `Δk1 = +22.9 pcm`, `Kd = -0.44%`, `CSD = -0.5 pcm`, `T_f,peak = -0.1 K`.
+  - **OpenMC 0.15.3 Level 1 (MG):** `inf_medium` **`-17.5 ± 18.2 pcm`** (`0.96σ`), `sphere_120cm` **`-29.2 ± 36.5 pcm`** (`0.80σ`).
+  - **OpenMC 0.15.3 Level 2b (CE XS + `PURR` URR `LSSF=1`):** `Jezebel` **`+0.5 ± 52.6 pcm`** (`0.01σ`), `spx_pin` **`+43.0 ± 60.0 pcm`** (`0.72σ`), `Godiva` **`+71.0 ± 58.5 pcm`** (`1.21σ`).
+  - **`/uq/covariances` & 59-replica BEPU:** `Na-23`, `O-16`, `B-11`, `Pu-240` at **`0.00%`** `relFrob%`; `U-235`, `U-238`, `Pu-239`, `Pu-241` at **`0.05–0.85%`** `noChi%` (`0.00%` diag median); BEPU **`T_f,95 = 2853.4 K` vs `2853.5 K`** (`-0.1 K`), `k_std = 919 pcm` vs `825 pcm`.
 - **Layer 1 Proofs (`ND-5`):** **`21/21` headline theorems (`217 Qed.`)** across `7` Rocq theory files (`1` closed, `20` stdlib-classical, `0` disallowed axioms; isolated `atome-rocq` switch).
 - **Formatting:** clean under `dune build @fmt` (`make fmt-check`) and `clang-format` (`lib/atome_bundle/hdf5_stubs.c`).
 - **Safety:** phantom-typed physical units, directed energy-group indexing, `@@ portable` domain isolation, and `[@zero_alloc]` / `[@zero_alloc strict]` hot-path contracts checked at compile time.
@@ -49,7 +55,7 @@ See [`doc/ARCHITECTURE-GUIDE.md`](doc/ARCHITECTURE-GUIDE.md) for diagrams of the
 ```bash
 make check-all   # Run fmt-check, bash syntax checks, build, test, and version check
 make build       # Release build (dune build --profile release)
-make test        # Run all 116 OxCaml + QCheck tests
+make test        # Run all 126 OxCaml + QCheck tests
 make fmt-check   # Check ocamlformat compliance
 make check-rocq-all  # Build Rocq proofs and run style/strict-axiom/assumptions/switch/bridge audits
 # Pass OPAM_SWITCH=/path/to/switch if using an external 5.4.0+ox switch
@@ -63,7 +69,7 @@ make check-rocq-all  # Build Rocq proofs and run style/strict-axiom/assumptions/
 | :--- | :--- |
 | `lib/` | OxCaml libraries (`atome_units`, `atome_endf`, `atome_bundle`, `atome_log`, `atome_error`) |
 | `bin/` | Standalone compiler CLI (`main.exe`) |
-| `test/` | `116` unit, property (`QCheck`), zero-alloc, and HDF5 validation tests |
+| `test/` | `126` unit, property (`QCheck`), zero-alloc, and HDF5 validation tests |
 | `rocq/` | Out-of-tree Dune Rocq Layer 1 proofs (`AtomeNdgen`, `7` files, `217 Qed.`, isolated `atome-rocq` switch) |
 | `scripts/` | `JEFF-3.3` pipeline, `NJOY2016` parity, Rocq & bridge-map audit helpers |
 | `.github/workflows/` | GitHub Actions CI (`ci.yml`: `OxCaml 5.4.0+ox` + `rocq-replay` → `ci-gate`) |

@@ -48,6 +48,7 @@ type bondarenko_atg_compressed =
       ; report : bondarenko_atg_report
       }
 
+(** Per-bundle Ozaki/ATG compression diagnostics summary. *)
 type bundle_atg_report =
   { library_id : string
   ; bondarenko : bondarenko_atg_report list

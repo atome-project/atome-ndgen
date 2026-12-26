@@ -33,6 +33,7 @@ type card =
   ; mt : int
   }
 
+(** Parsed ENDF-6 [CONT] (control) record fields and section identifiers. *)
 type cont =
   { c1 : float
   ; c2 : float
@@ -45,6 +46,7 @@ type cont =
   ; mt : int
   }
 
+(** Parsed ENDF-6 [LIST] record header and flat floating-point payload. *)
 type list_rec =
   { head : cont
   ; values : float array

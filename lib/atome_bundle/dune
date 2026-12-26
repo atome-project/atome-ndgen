@@ -13,6 +13,7 @@
   collapse_condense
   collapse_freeze
   covariance_numeric
+  native_pipeline_parse
   pipeline_config
   pipeline_ingest
   import)

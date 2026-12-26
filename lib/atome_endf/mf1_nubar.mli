@@ -11,6 +11,7 @@ type nubar_data =
   | Polynomial of float array
   | Tabulated of Endf_tab.tab1
 
+(** Parsed ENDF-6 [MF=1] neutron multiplicity section ([MT=452/455/456]). *)
 type nubar_section =
   { mt : int
   ; data : nubar_data

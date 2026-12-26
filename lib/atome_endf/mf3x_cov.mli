@@ -14,6 +14,7 @@ type nc_sub =
   ; mts : int array
   }
 
+(** Explicit (non-derived) ENDF-6 [MF=31/33/35] covariance subsection. *)
 type ni_sub =
   { lb : int
   ; ls : int
@@ -29,6 +30,7 @@ type subsection =
   ; ni : ni_sub array
   }
 
+(** Parsed ENDF-6 [MF=31/33/35] covariance section for one [(MF, MT)]. *)
 type cov_section =
   { mf : int
   ; mt : int

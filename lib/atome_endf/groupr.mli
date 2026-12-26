@@ -94,6 +94,28 @@ val collapse_temp_block
   -> is_lowest_temp:bool
   -> (Gendf.gendf_temp_block, Atome_error.Groupr.t) result
 
+(** Collapses one nuclide lazily across [n_temps] ascending temperatures via [next_temp],
+    threading [p1_ref] from the lowest-temperature block and merging via
+    [Gendf.merge_temp_blocks]. Keeps peak memory bounded to a single broadened temperature
+    at a time instead of retaining all temperatures concurrently. *)
+val collapse_nuclide_streaming
+  :  ?log:Atome_log.t
+  -> ?allow_upscatter:bool
+  -> ?thermal_csr:Gendf.csr_scatter array
+  -> ?mf3:Mf3_xs.mf3_section list
+  -> ?urr_lssf:int
+  -> cfg:Njoy_pipeline.groupr_config
+  -> n_temps:int
+  -> zai:Nuclide_id.t
+  -> awr:float
+  -> nubars:Mf1_nubar.nubar_section list
+  -> mf4:Mf4_angle.mf4_section list
+  -> mf5:Mf5_energy.mf5_section list
+  -> mf6:Mf6_correlated.mf6_section list
+  -> on_groupr_err:(Atome_error.Groupr.t -> 'e)
+  -> (int -> (temp_inputs, 'e) result)
+  -> (Gendf.gendf_nuclide, 'e) result
+
 (** Collapses all temperatures and merges via [Gendf.merge_temp_blocks]. *)
 val collapse_nuclide
   :  ?log:Atome_log.t

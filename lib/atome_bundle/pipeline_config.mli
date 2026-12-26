@@ -15,6 +15,7 @@ type transmutation_entry_cfg =
   ; ratios : float array
   }
 
+(** OpenMC reference configuration for superhomogenization (SPH) equivalence. *)
 type openmc_sph_config =
   { ref_statepoint_h5 : string
   ; tally_id : int
@@ -24,6 +25,7 @@ type openmc_sph_config =
   ; region_vols : float array
   }
 
+(** Top-level JSON build configuration for [atome-ndgen] bundle compilation. *)
 type build_config =
   { library_id : string
   ; njoy_version : string

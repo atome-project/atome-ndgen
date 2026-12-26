@@ -78,6 +78,7 @@ type nuclide_data =
   ; fission_yields : fission_yields
   }
 
+(** Escape cross-section geometry metadata stored alongside the bundle. *)
 type escape_xs_metadata =
   { bell_factor : float
   ; mean_chord_cm : float array
@@ -90,6 +91,7 @@ type decay_heat_metadata =
   ; lambda_h_s_inv : float array
   }
 
+(** Schema 2.0.0 bundle provenance, energy grid, and self-shielding metadata. *)
 type bundle_metadata =
   { library_id : string
   ; sha256_provenance : string
@@ -107,6 +109,7 @@ type bundle_metadata =
   ; rx_ss_names : string array
   }
 
+(** Complete in-memory representation of a Schema 2.0.0 [NuclearDataBundle]. *)
 type bundle =
   { meta : bundle_metadata
   ; inv_velocity_s_per_cm : float array (** [N_reg * G] *)

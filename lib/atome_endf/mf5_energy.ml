@@ -179,6 +179,7 @@ let eval_tab2_clamped (tab2 : Endf_tab.tab2) ~e_in ~e_out =
 ;;
 
 let accum_tab1_mapped
+  ~(tmp : float array)
   ~(out : float array)
   ~(bounds_ev : float array)
   ~(weight : float)
@@ -203,7 +204,7 @@ let accum_tab1_mapped
     else (
       let scale_e = d_dst /. d0 in
       let scale_y = d0 /. d_dst in
-      let tmp = Array.make g 0.0 in
+      Array.fill tmp 0 g 0.0;
       let mutable sum_t = 0.0 in
       let mutable b_cur = g - 1 in
       let eval_raw x =
@@ -494,6 +495,7 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
   then [||]
   else (
     let out = Array.make g 0.0 in
+    let tmp = Array.make g 0.0 in
     let accum_quad (sub : subsection) =
       let w = eval_tab1_or_clamp sub.p_e e_in_ev in
       if w > 0.0
@@ -535,6 +537,7 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
             if n0 > 0
             then
               accum_tab1_mapped
+                ~tmp
                 ~out
                 ~bounds_ev
                 ~weight:w
@@ -548,6 +551,7 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
             if n1 > 0
             then
               accum_tab1_mapped
+                ~tmp
                 ~out
                 ~bounds_ev
                 ~weight:w
@@ -566,6 +570,7 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
                  if n0 > 0
                  then
                    accum_tab1_mapped
+                     ~tmp
                      ~out
                      ~bounds_ev
                      ~weight:w
@@ -600,6 +605,7 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
                      let a_e = a0 +. (frac *. (a1 -. a0)) in
                      let b_e = b0 +. (frac *. (b1 -. b0)) in
                      accum_tab1_mapped
+                       ~tmp
                        ~out
                        ~bounds_ev
                        ~weight:(w *. (1.0 -. frac))
@@ -607,6 +613,7 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
                        ~b_dst:b_e
                        t0;
                      accum_tab1_mapped
+                       ~tmp
                        ~out
                        ~bounds_ev
                        ~weight:(w *. frac)
@@ -617,7 +624,14 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
                    then (
                      let a_e = a0 +. (frac *. (a1 -. a0)) in
                      let b_e = b0 +. (frac *. (b1 -. b0)) in
-                     accum_tab1_mapped ~out ~bounds_ev ~weight:w ~a_dst:a_e ~b_dst:b_e t1)
+                     accum_tab1_mapped
+                       ~tmp
+                       ~out
+                       ~bounds_ev
+                       ~weight:w
+                       ~a_dst:a_e
+                       ~b_dst:b_e
+                       t1)
                    else accum_quad sub)))
         | _ -> accum_quad sub)
     done;

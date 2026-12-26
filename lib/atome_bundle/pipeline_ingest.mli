@@ -17,6 +17,7 @@ type ingest_task =
   | Cum_yield of string
   | Sf_yield of string
 
+(** Aggregated parsed inputs produced by ingesting external NJOY/OpenMC artifacts. *)
 type ingest_outcome =
   | Gendf_parsed of (Gendf.gendf_nuclide list, Atome_error.App.t) result
   | Fission_energy_parsed of (Mf1_mt458.fission_energy list, Atome_error.App.t) result

@@ -12,6 +12,7 @@ type sparse_entry =
   ; value : float
   }
 
+(** Compressed sparse row ([row = dst, col = src]) multigroup scattering matrix. *)
 type csr_scatter =
   { n_rows : int
   ; n_cols : int
@@ -20,6 +21,7 @@ type csr_scatter =
   ; values : float array
   }
 
+(** Mutable sparse row accumulator bucket used during CSR assembly. *)
 type row_bucket
 
 (* - functions section - *)

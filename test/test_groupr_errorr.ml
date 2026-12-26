@@ -6,6 +6,8 @@ open Atome_units
 open Atome_endf
 open Atome_bundle
 
+(* - GROUPR and ERRORR baseline tests section - *)
+
 let test_groupr_iwt4_and_elastic_transfer () =
   let p = Njoy_pipeline.default_iwt4_params in
   let eb = Units.to_float p.eb_ev in
@@ -471,6 +473,8 @@ let test_mf35_lb5_lb6_and_nc_lty0 () =
     Alcotest.(check (float 1e-6)) "B-10 nalpha grp0" 100.0 gn.sigma_inf.(6 * 2);
     Alcotest.(check (float 1e-6)) "B-10 absorption grp0" 100.0 gn.sigma_inf.(1 * 2)
 ;;
+
+(* - integration and parity tests section - *)
 
 let test_real_endf_pu241_integration () =
   let endf_path =
@@ -1996,6 +2000,8 @@ let test_groupr_v6_parity_physics_fixes () =
     Alcotest.(check (float 1e-12)) "GENDF MT=105 included in abs" 3.0 gn.sigma_inf.(2)
 ;;
 
+(* - v7 and v8 ERRORR parity tests section - *)
+
 let test_errorr_v7_physics_parity () =
   let iwt4 = Njoy_pipeline.default_iwt4_params in
   let find_blk (t : Errorr.tape) mt mt1 =
@@ -2588,6 +2594,8 @@ let test_v8_unit_base_and_errorr_npend0 () =
     0.0
     b16.matrix.(8)
 ;;
+
+(* - suite section - *)
 
 let suite =
   [ Alcotest.test_case

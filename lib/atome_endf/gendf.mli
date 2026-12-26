@@ -32,6 +32,7 @@ type sparse_entry =
   ; value : float
   }
 
+(** Compressed sparse row ([row = dst, col = src]) multigroup scattering matrix. *)
 type csr_scatter =
   { n_rows : int
   ; n_cols : int
@@ -40,6 +41,7 @@ type csr_scatter =
   ; values : float array
   }
 
+(** Multigroup [GENDF] reaction and scattering data for one temperature block. *)
 type gendf_temp_block =
   { mat : int
   ; za : int

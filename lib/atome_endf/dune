@@ -5,7 +5,14 @@
 (library
  (name atome_endf)
  (public_name atome-ndgen.endf)
- (private_modules gendf_csr gendf_parse import par_endf)
+ (private_modules
+  errorr_weights
+  gendf_csr
+  gendf_parse
+  groupr_transfer
+  groupr_weight
+  import
+  par_endf)
  (libraries
   atome_error
   atome_log

@@ -36,6 +36,7 @@ type law_data =
       }
   | Lab_table_law7 of Endf_tab.tab2 array
 
+(** One emitted reaction product with yield table and correlated law payload. *)
 type product =
   { zap : float
   ; awp : float
@@ -45,6 +46,7 @@ type product =
   ; data : law_data
   }
 
+(** Parsed ENDF-6 [MF=6] correlated energy-angle section for one [MT]. *)
 type mf6_section =
   { mt : int
   ; frame_lab : bool

@@ -17,6 +17,7 @@ type decay_mode_entry =
   ; q_ev : float
   }
 
+(** Parsed ENDF-6 [MF=8/MT=457] radioactive decay constants and modes. *)
 type decay_data =
   { zai : Nuclide_id.t
   ; awr : float
