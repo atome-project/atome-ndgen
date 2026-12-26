@@ -369,6 +369,130 @@ let compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg (path : string)
     }
 ;;
 
+let preparse_and_count_res (path : string) : (int, Atome_error.App.t) result =
+  let wrap_app f r = Result.map_error f r in
+  let text = Endf_record.read_file_string path in
+  let* tape = wrap_app (fun e -> Atome_error.App.Endf e) (Endf_record.read_tape text) in
+  let* mf2_secs =
+    wrap_app (fun e -> Atome_error.App.Mf2_resonance e) (Mf2_resonance.parse_tape tape)
+  in
+  let* mf3_secs =
+    wrap_app (fun e -> Atome_error.App.Endf_tab e) (Mf3_xs.parse_tape tape)
+  in
+  let* _ = wrap_app (fun e -> Atome_error.App.Mf456 e) (Mf1_nubar.parse_tape tape) in
+  let* _ = wrap_app (fun e -> Atome_error.App.Mf456 e) (Mf4_angle.parse_tape tape) in
+  let* _ = wrap_app (fun e -> Atome_error.App.Mf456 e) (Mf5_energy.parse_tape tape) in
+  let* _ = wrap_app (fun e -> Atome_error.App.Mf456 e) (Mf6_correlated.parse_tape tape) in
+  let* _ = wrap_app (fun e -> Atome_error.App.Endf e) (Mf3x_cov.parse_tape tape) in
+  let mf2_opt =
+    match mf2_secs with
+    | [] -> None
+    | s :: _ -> Some s
+  in
+  let* _ =
+    if Option.is_none mf2_opt && mf3_secs = []
+    then
+      Error
+        (Atome_error.App.Pipeline
+           (Config_json_error { path; detail = "ENDF tape contains no MF=2 or MF=3 data" }))
+    else extract_tape_identity tape mf2_opt
+  in
+  let n_res =
+    List.fold_left
+      (fun acc (s : Mf2_resonance.mf2_section) ->
+        Array.fold_left
+          (fun a (rr : Mf2_resonance.resolved_range) ->
+            let lw_cnt =
+              Array.fold_left
+                (fun b (lw : Mf2_resonance.l_wave) ->
+                  b + Array.length lw.resonances_bw + Array.length lw.resonances_rm)
+                0
+                rr.l_waves
+            in
+            let rml_cnt =
+              match rr.rml with
+              | None -> 0
+              | Some rml ->
+                Array.fold_left
+                  (fun b (sg : Mf2_resonance.rml_spin_group) ->
+                    b + Array.length sg.resonances)
+                  0
+                  rml.spin_groups
+            in
+            a + lw_cnt + rml_cnt)
+          acc
+          s.resolved)
+      0
+      mf2_secs
+  in
+  Ok n_res
+;;
+
+let partition_and_compile_endf
+  ~(total_dom : int)
+  ~(files : string list)
+  ~(run_file : inner_dom:int -> string -> ('a, Atome_error.App.t) result)
+  : ('a list * int * int, Atome_error.App.t) result
+  =
+  let n_files = List.length files in
+  let pre_dom = min n_files total_dom in
+  let pre_res =
+    Par.map
+      ~domains:pre_dom
+      (fun p ->
+        preparse_and_count_res p
+        |> Result.map_error (fun e ->
+          Atome_error.App.File_context { path = p; cause = e }))
+      (Iarray.of_list files)
+  in
+  let rec collect_pre i paths acc_light acc_heavy =
+    match paths with
+    | [] -> Ok (List.rev acc_light, List.rev acc_heavy)
+    | p :: rest ->
+      (match pre_res.(i) with
+       | Error exn ->
+         Error (Atome_error.App.Pipeline (Build_io_error (Printexc.to_string exn)))
+       | Ok (Error e) -> Error e
+       | Ok (Ok n_res) ->
+         if n_res >= 300
+         then collect_pre (i + 1) rest acc_light (p :: acc_heavy)
+         else collect_pre (i + 1) rest (p :: acc_light) acc_heavy)
+  in
+  let* light, heavy = collect_pre 0 files [] [] in
+  let light_dom = min (List.length light) total_dom in
+  let* light_items =
+    if light = []
+    then Ok []
+    else (
+      let res =
+        Par.map
+          ~domains:light_dom
+          (fun p -> run_file ~inner_dom:1 p)
+          (Iarray.of_list light)
+      in
+      let rec collect_l i acc =
+        if i >= Array.length res
+        then Ok (List.rev acc)
+        else (
+          match res.(i) with
+          | Ok (Ok item) -> collect_l (i + 1) (item :: acc)
+          | Ok (Error e) -> Error e
+          | Error exn ->
+            Error (Atome_error.App.Pipeline (Build_io_error (Printexc.to_string exn))))
+      in
+      collect_l 0 [])
+  in
+  let rec run_heavy ps acc =
+    match ps with
+    | [] -> Ok (List.rev acc)
+    | p :: rest ->
+      let* item = run_file ~inner_dom:total_dom p in
+      run_heavy rest (item :: acc)
+  in
+  let* heavy_items = run_heavy heavy [] in
+  Ok (light_items @ heavy_items, max 1 light_dom, if heavy = [] then 1 else total_dom)
+;;
+
 let default_temp_grid = [| 293.6; 600.0; 900.0; 1200.0; 1500.0 |]
 let default_sigma0_grid = [| 1.0e10; 1.0e4; 1.0e3; 1.0e2; 1.0e1; 1.0 |]
 
@@ -542,49 +666,30 @@ let build_ce_from_json ~log ~(cfg_path : string) ~(out_dir : string)
     let purr_bins = get_int_default json "purr_bins" 20 in
     let purr_ladders = get_int_default json "purr_ladders" 64 in
     let purr_seed = Int64.of_int (get_int_default json "purr_seed" 1337) in
-    let n_files = List.length endf_files in
     let total_dom = Par.default_domains () in
-    let outer_dom = min n_files total_dom in
-    let inner_dom = max 1 (total_dom / max 1 n_files) in
     let sha_prov = hash_files endf_files in
-    let results =
-      Par.map
-        ~domains:outer_dom
-        (fun p ->
-          let ts = Units.kelvin_array (Iarray.to_array temps_i) in
-          let recon_cfg =
-            { Njoy_pipeline.err = recon_err
-            ; err_floor_b = 1e-10
-            ; temp_k = Units.kelvin 0.0
-            }
-          in
-          let broad_cfg =
-            { Njoy_pipeline.err = broad_err; emax_ev = Units.ev broad_emax; temps_k = ts }
-          in
-          let purr_cfg =
-            { Njoy_pipeline.n_bins = purr_bins
-            ; n_ladders = purr_ladders
-            ; seed_base = purr_seed
-            ; temps_k = ts
-            ; sigma0_b = [||]
-            }
-          in
-          compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p
-          |> Result.map_error (fun e ->
-            Atome_error.App.File_context { path = p; cause = e }))
-        (Iarray.of_list endf_files)
+    let run_file ~inner_dom p =
+      let ts = Units.kelvin_array (Iarray.to_array temps_i) in
+      let recon_cfg =
+        { Njoy_pipeline.err = recon_err; err_floor_b = 1e-10; temp_k = Units.kelvin 0.0 }
+      in
+      let broad_cfg =
+        { Njoy_pipeline.err = broad_err; emax_ev = Units.ev broad_emax; temps_k = ts }
+      in
+      let purr_cfg =
+        { Njoy_pipeline.n_bins = purr_bins
+        ; n_ladders = purr_ladders
+        ; seed_base = purr_seed
+        ; temps_k = ts
+        ; sigma0_b = [||]
+        }
+      in
+      compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p
+      |> Result.map_error (fun e -> Atome_error.App.File_context { path = p; cause = e })
     in
-    let rec collect i acc =
-      if i >= Array.length results
-      then Ok (List.rev acc)
-      else (
-        match results.(i) with
-        | Ok (Ok c) -> collect (i + 1) (c :: acc)
-        | Ok (Error e) -> Error e
-        | Error exn ->
-          Error (Atome_error.App.Pipeline (Build_io_error (Printexc.to_string exn))))
+    let* compiled, _outer_dom, _inner_dom =
+      partition_and_compile_endf ~total_dom ~files:endf_files ~run_file
     in
-    let* compiled = collect 0 [] in
     let sorted =
       List.sort
         (fun a b -> Int.compare (Nuclide_id.to_int a.zai) (Nuclide_id.to_int b.zai))
@@ -738,107 +843,83 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
     let purr_bins = get_int_default json "purr_bins" 20 in
     let purr_ladders = get_int_default json "purr_ladders" 64 in
     let purr_seed = Int64.of_int (get_int_default json "purr_seed" 1337) in
-    let n_files = List.length endf_files in
     let total_dom = Par.default_domains () in
-    let outer_dom = min n_files total_dom in
-    let inner_dom = max 1 (total_dom / max 1 n_files) in
     let sha_prov = hash_files endf_files in
-    (* Streaming low-RSS fused compile: run RECONR -> BROADR -> PURR -> GROUPR -> optional
-       ERRORR inside each worker so large pointwise arrays are immediately reclaimable per
-       nuclide instead of retained across the entire library. *)
-    let results =
-      Par.map
-        ~domains:outer_dom
-        (fun p ->
-          let bf = Iarray.to_array bounds_i in
-          let tf = Iarray.to_array temps_i in
-          let bq = Units.ev_array bf in
-          let ts = Units.kelvin_array tf in
-          let s0s = Units.barn_array (Iarray.to_array s0_i) in
-          let recon_cfg =
-            { Njoy_pipeline.err = recon_err
-            ; err_floor_b = 1e-10
-            ; temp_k = Units.kelvin 0.0
-            }
-          in
-          let broad_cfg =
-            { Njoy_pipeline.err = broad_err; emax_ev = Units.ev broad_emax; temps_k = ts }
-          in
-          let purr_cfg =
-            { Njoy_pipeline.n_bins = purr_bins
-            ; n_ladders = purr_ladders
-            ; seed_base = purr_seed
-            ; temps_k = ts
-            ; sigma0_b = s0s
-            }
-          in
-          let groupr_cfg_local =
-            { Njoy_pipeline.energy_bounds_ev = bq
-            ; legendre_order_max = l_max
-            ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
-            ; temps_k = ts
-            ; sigma0_b = s0s
-            }
-          in
-          match compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p with
-          | Error e -> Error (Atome_error.App.File_context { path = p; cause = e })
-          | Ok c ->
-            let temps =
-              Array.mapi
-                (fun ti (tk, xs) ->
-                  { Groupr.temp_k = tk; xs; urr_tables = c.urr_by_temp.(ti) })
-                c.broadened
-            in
-            let ni =
-              { Groupr.zai = c.zai
-              ; awr = c.awr
-              ; temps
-              ; nubars = c.nubars
-              ; mf4 = c.mf4
-              ; mf5 = c.mf5
-              ; mf6 = c.mf6
-              }
-            in
-            (match
-               Groupr.collapse_nuclide
-                 ~log:Atome_log.noop
-                 ~mf3:c.mf3
-                 ~cfg:groupr_cfg_local
-                 ni
-             with
-             | Error e ->
-               Error
-                 (Atome_error.App.File_context
-                    { path = p; cause = Atome_error.App.Groupr e })
-             | Ok gn ->
-               let tape_opt =
-                 if (not with_cov) || c.mf3x = []
-                 then None
-                 else (
-                   let za = Nuclide_id.to_int c.zai / 10 in
-                   Some
-                     (Errorr_native.collapse_to_errorr_tape
-                        ~mat:c.mat
-                        ~za
-                        ~awr:c.awr
-                        ~temp_k:tf.(0)
-                        ~energy_bounds_ev:bf
-                        c.mf3x))
-               in
-               Ok (c.zai, gn, tape_opt, c.endf_path, c.kappa_prompt_ev, c.kappa_decay_ev)))
-        (Iarray.of_list endf_files)
+    (* Fail-fast pre-parse followed by streaming low-RSS fused compile: run light nuclides
+       in parallel and heavy resonance actinides with all domains. *)
+    let run_file ~inner_dom p =
+      let bf = Iarray.to_array bounds_i in
+      let tf = Iarray.to_array temps_i in
+      let bq = Units.ev_array bf in
+      let ts = Units.kelvin_array tf in
+      let s0s = Units.barn_array (Iarray.to_array s0_i) in
+      let recon_cfg =
+        { Njoy_pipeline.err = recon_err; err_floor_b = 1e-10; temp_k = Units.kelvin 0.0 }
+      in
+      let broad_cfg =
+        { Njoy_pipeline.err = broad_err; emax_ev = Units.ev broad_emax; temps_k = ts }
+      in
+      let purr_cfg =
+        { Njoy_pipeline.n_bins = purr_bins
+        ; n_ladders = purr_ladders
+        ; seed_base = purr_seed
+        ; temps_k = ts
+        ; sigma0_b = s0s
+        }
+      in
+      let groupr_cfg_local =
+        { Njoy_pipeline.energy_bounds_ev = bq
+        ; legendre_order_max = l_max
+        ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
+        ; temps_k = ts
+        ; sigma0_b = s0s
+        }
+      in
+      match compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p with
+      | Error e -> Error (Atome_error.App.File_context { path = p; cause = e })
+      | Ok c ->
+        let temps =
+          Array.mapi
+            (fun ti (tk, xs) ->
+              { Groupr.temp_k = tk; xs; urr_tables = c.urr_by_temp.(ti) })
+            c.broadened
+        in
+        let ni =
+          { Groupr.zai = c.zai
+          ; awr = c.awr
+          ; temps
+          ; nubars = c.nubars
+          ; mf4 = c.mf4
+          ; mf5 = c.mf5
+          ; mf6 = c.mf6
+          }
+        in
+        (match
+           Groupr.collapse_nuclide ~log:Atome_log.noop ~mf3:c.mf3 ~cfg:groupr_cfg_local ni
+         with
+         | Error e ->
+           Error
+             (Atome_error.App.File_context { path = p; cause = Atome_error.App.Groupr e })
+         | Ok gn ->
+           let tape_opt =
+             if (not with_cov) || c.mf3x = []
+             then None
+             else (
+               let za = Nuclide_id.to_int c.zai / 10 in
+               Some
+                 (Errorr_native.collapse_to_errorr_tape
+                    ~mat:c.mat
+                    ~za
+                    ~awr:c.awr
+                    ~temp_k:tf.(0)
+                    ~energy_bounds_ev:bf
+                    c.mf3x))
+           in
+           Ok (c.zai, gn, tape_opt, c.endf_path, c.kappa_prompt_ev, c.kappa_decay_ev))
     in
-    let rec collect i acc =
-      if i >= Array.length results
-      then Ok (List.rev acc)
-      else (
-        match results.(i) with
-        | Ok (Ok item) -> collect (i + 1) (item :: acc)
-        | Ok (Error e) -> Error e
-        | Error exn ->
-          Error (Atome_error.App.Pipeline (Build_io_error (Printexc.to_string exn))))
+    let* fused, outer_dom, inner_dom =
+      partition_and_compile_endf ~total_dom ~files:endf_files ~run_file
     in
-    let* fused = collect 0 [] in
     let sorted =
       List.sort
         (fun (z1, _, _, _, _, _) (z2, _, _, _, _, _) ->

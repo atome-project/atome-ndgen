@@ -164,7 +164,7 @@ let parse_tape (tape : Endf_record.tape) : (mf6_section list, E.t) result =
         let law = yield.l2 in
         let parsed =
           match law with
-          | 0 -> Ok (Unknown_law0, law_idx)
+          | l when l <= 0 -> Ok (Unknown_law0, law_idx)
           | 1 -> parse_law1 tape law_idx
           | 2 -> parse_law2 tape law_idx
           | 3 -> Ok (Isotropic_two_body_law3, law_idx)

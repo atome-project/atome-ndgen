@@ -1771,7 +1771,11 @@ let broaden_temperatures_par
         broaden_nuclide_par ~domains ~awr ~t_ref_k:cur_t ~t_target_k:tgt_t ~cfg cur_nuc
       with
       | Error e -> Error e
-      | Ok next_nuc -> loop (i + 1) tgt_t next_nuc ((tgt_q, next_nuc) :: acc))
+      | Ok next_nuc ->
+        let thinned =
+          Reconr.thin_nuclide next_nuc ~err:(cfg.err *. 0.25) ~err_floor:1e-8
+        in
+        loop (i + 1) tgt_t thinned ((tgt_q, thinned) :: acc))
   in
   loop 0 t_ref_k nuc []
 ;;

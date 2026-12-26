@@ -472,6 +472,265 @@ let test_mf35_lb5_lb6_and_nc_lty0 () =
     Alcotest.(check (float 1e-6)) "B-10 absorption grp0" 100.0 gn.sigma_inf.(1 * 2)
 ;;
 
+let test_real_endf_pu241_integration () =
+  let endf_path =
+    let p = Test_support.find_fixture "endfb80_pu241_real.endf" in
+    if Filename.is_relative p then Filename.concat (Sys.getcwd ()) p else p
+  in
+  let cfg_mg = Filename.temp_file "atome_real_pu241_mg_" ".json" in
+  let cfg_ce = Filename.temp_file "atome_real_pu241_ce_" ".json" in
+  let out_mg = Filename.temp_file "atome_real_pu241_out_mg_" "" in
+  let out_ce = Filename.temp_file "atome_real_pu241_out_ce_" "" in
+  Sys.remove out_mg;
+  Sys.remove out_ce;
+  let write_file p s =
+    let oc = open_out p in
+    Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc s)
+  in
+  let rm_dir d =
+    if Sys.file_exists d
+    then (
+      Array.iter
+        (fun f ->
+          try Sys.remove (Filename.concat d f) with
+          | _ -> ())
+        (Sys.readdir d);
+      try Sys.rmdir d with
+      | _ -> ())
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (fun p ->
+          try Sys.remove p with
+          | _ -> ())
+        [ cfg_mg; cfg_ce ];
+      rm_dir out_mg;
+      rm_dir out_ce)
+    (fun () ->
+      (* Part A — Native MG (Schema 2.0.0) + covariances on real ENDF/B-VIII.0 Pu-241 *)
+      write_file
+        cfg_mg
+        (String.concat
+           ""
+           [ "{\"library_id\":\"ENDFB-VIII.0-PU241-INTEGRATION\",\"endf_files\":[\""
+           ; endf_path
+           ; "\"],\"temperature_grid_k\":[293.6,900.0]"
+           ; ",\"sigma0_grid_b\":[1e10,100.0,10.0]"
+           ; ",\"legendre_order_max\":3"
+           ; ",\"region_ids\":[\"ic_mox\"]"
+           ; ",\"bell_factor\":1.2"
+           ; ",\"mean_chord_cm\":[0.6]"
+           ; ",\"dancoff\":[0.3]"
+           ; ",\"with_covariances\":true}"
+           ]);
+      (match
+         Native_pipeline.build_native_mg_from_json
+           ~log:Atome_log.noop
+           ~cfg_path:cfg_mg
+           ~out_dir:out_mg
+       with
+       | Error e -> Alcotest.fail (Atome_error.App.to_string e)
+       | Ok _sha ->
+         (match Reader.read_bundle out_mg with
+          | Error e -> Alcotest.fail (Atome_error.Reader.to_string e)
+          | Ok b ->
+            Alcotest.(check int) "1 nuclide in real Pu-241 MG" 1 (Array.length b.nuclides);
+            let nuc = b.nuclides.(0) in
+            Alcotest.(check int) "Pu-241 ZAI" 942410 (Nuclide_id.to_int nuc.zai);
+            Alcotest.(check int)
+              "ECCO-33 energy bounds"
+              34
+              (Array.length b.meta.energy_bounds_ev);
+            let g = 33 in
+            let kp = Units.to_float nuc.kappa_prompt_ev in
+            Alcotest.(check bool)
+              "kappa_prompt_ev in [1.8e8, 2.2e8]"
+              true
+              (kp >= 1.8e8 && kp <= 2.2e8);
+            Alcotest.(check int)
+              "6 delayed precursor families"
+              6
+              (Array.length b.meta.delayed_lambda_s_inv);
+            Array.iter
+              (fun lam ->
+                Alcotest.(check bool) "delayed lambda > 0" true (Units.to_float lam > 0.0))
+              b.meta.delayed_lambda_s_inv;
+            Alcotest.(check int) "nu_prompt length" g (Array.length nuc.nu_prompt);
+            Array.iter
+              (fun v ->
+                Alcotest.(check bool)
+                  "nu_prompt finite in (2, 6)"
+                  true
+                  (Float.is_finite v && v > 2.0 && v < 6.0))
+              nuc.nu_prompt;
+            Alcotest.(check int) "nu_delayed length" (6 * g) (Array.length nuc.nu_delayed);
+            let nu_del_sum =
+              Array.fold_left
+                (fun acc v ->
+                  Alcotest.(check bool)
+                    "nu_delayed finite >= 0"
+                    true
+                    (Float.is_finite v && v >= 0.0);
+                  acc +. v)
+                0.0
+                nuc.nu_delayed
+            in
+            Alcotest.(check bool) "nu_delayed sum > 0" true (nu_del_sum > 0.0);
+            Alcotest.(check int) "chi_prompt length" g (Array.length nuc.chi_prompt);
+            let chi_p_sum = Array.fold_left ( +. ) 0.0 nuc.chi_prompt in
+            Alcotest.(check (float 1e-5)) "chi_prompt sums to 1" 1.0 chi_p_sum;
+            Alcotest.(check int)
+              "chi_delayed length"
+              (6 * g)
+              (Array.length nuc.chi_delayed);
+            for fam = 0 to 5 do
+              let rec sum_fam i acc =
+                if i >= g
+                then acc
+                else sum_fam (i + 1) (acc +. nuc.chi_delayed.((fam * g) + i))
+              in
+              Alcotest.(check (float 1e-5))
+                "chi_delayed family sums to 1"
+                1.0
+                (sum_fam 0 0.0)
+            done;
+            Alcotest.(check int) "sigma_inf length" (11 * g) (Array.length nuc.sigma_inf);
+            Array.iter
+              (fun v ->
+                Alcotest.(check bool)
+                  "sigma_inf finite >= 0"
+                  true
+                  (Float.is_finite v && v >= 0.0))
+              nuc.sigma_inf;
+            Alcotest.(check bool)
+              "thermal group fission > 0"
+              true
+              (nuc.sigma_inf.((3 * g) + 32) > 0.0);
+            Alcotest.(check bool)
+              "thermal group absorption > 0"
+              true
+              (nuc.sigma_inf.((1 * g) + 32) > 0.0);
+            for grp = 0 to g - 1 do
+              Alcotest.(check bool)
+                "total >= absorption"
+                true
+                (nuc.sigma_inf.((0 * g) + grp) >= nuc.sigma_inf.((1 * g) + grp) -. 1e-6)
+            done;
+            Array.iter
+              (fun v ->
+                Alcotest.(check bool)
+                  "f_factor finite > 0"
+                  true
+                  (Float.is_finite v && v > 0.0))
+              nuc.f_factors;
+            Alcotest.(check int) "scatter_l P0..P3" 4 (Array.length nuc.scatter_l);
+            let p0 = nuc.scatter_l.(0) in
+            Alcotest.(check bool) "P0 non-empty" true (Array.length p0.values > 0);
+            Array.iter
+              (fun v -> Alcotest.(check bool) "P0 >= 0" true (v >= 0.0))
+              p0.values;
+            Alcotest.(check int) "1 covariance block" 1 (Array.length b.covariances);
+            let cov = b.covariances.(0) in
+            Alcotest.(check int) "cov ZAI" 942410 (Nuclide_id.to_int cov.zai);
+            Alcotest.(check int) "cov n_groups" g cov.n_groups;
+            Alcotest.(check (array int))
+              "cov reactions"
+              [| 2; 4; 16; 18; 102; 456 |]
+              cov.reactions;
+            let ord = 198 in
+            Alcotest.(check int) "rel_cov size" (ord * ord) (Array.length cov.rel_cov);
+            Alcotest.(check int) "factor size" (ord * ord) (Array.length cov.factor);
+            Array.iter
+              (fun v -> Alcotest.(check bool) "rel_cov finite" true (Float.is_finite v))
+              cov.rel_cov;
+            Array.iter
+              (fun v -> Alcotest.(check bool) "factor finite" true (Float.is_finite v))
+              cov.factor;
+            for i = 0 to ord - 1 do
+              Alcotest.(check bool)
+                "rel_cov diag >= -1e-12"
+                true
+                (cov.rel_cov.((i * ord) + i) >= -1e-12)
+            done));
+      (* Part B — Continuous-Energy (Schema 3.0.0-ce) on real ENDF/B-VIII.0 Pu-241 *)
+      write_file
+        cfg_ce
+        (String.concat
+           ""
+           [ "{\"library_id\":\"ENDFB-VIII.0-PU241-CE-INTEGRATION\",\"endf_files\":[\""
+           ; endf_path
+           ; "\"],\"temperature_grid_k\":[293.6,900.0]"
+           ; ",\"reconr_err\":0.005,\"broadr_err\":0.005"
+           ; ",\"purr_bins\":16,\"purr_ladders\":16,\"purr_seed\":1337}"
+           ]);
+      match
+        Native_pipeline.build_ce_from_json
+          ~log:Atome_log.noop
+          ~cfg_path:cfg_ce
+          ~out_dir:out_ce
+      with
+      | Error e -> Alcotest.fail (Atome_error.App.to_string e)
+      | Ok _sha ->
+        (match Ce_reader.read_ce_bundle out_ce with
+         | Error e -> Alcotest.fail (Atome_error.Ce_validate.to_string e)
+         | Ok rb ->
+           Alcotest.(check int) "1 nuclide in real Pu-241 CE" 1 (Array.length rb.nuclides);
+           let ce = rb.nuclides.(0) in
+           Alcotest.(check int) "CE Pu-241 ZAI" 942410 (Nuclide_id.to_int ce.zai);
+           Alcotest.(check bool)
+             "CE awr in (238.5, 239.5)"
+             true
+             (ce.awr > 238.5 && ce.awr < 239.5);
+           let qf = Units.to_float ce.q_fission_ev in
+           Alcotest.(check bool)
+             "CE q_fission_ev in [1.8e8, 2.2e8]"
+             true
+             (qf >= 1.8e8 && qf <= 2.2e8);
+           let ne = Array.length ce.energy_grid_ev in
+           Alcotest.(check bool) "CE energy_grid > 1000" true (ne > 1000);
+           for i = 1 to ne - 1 do
+             Alcotest.(check bool)
+               "CE energy_grid strictly ascending"
+               true
+               (Units.to_float ce.energy_grid_ev.(i)
+                > Units.to_float ce.energy_grid_ev.(i - 1))
+           done;
+           Alcotest.(check int) "CE 2 temperatures" 2 (Array.length ce.temps);
+           Array.iter
+             (fun (td : Ce_types.ce_temp_data) ->
+               List.iter
+                 (fun mt ->
+                   match Array.find_opt (fun (m, _) -> m = mt) td.xs_by_mt with
+                   | None -> Alcotest.failf "missing MT=%d in CE xs_by_mt" mt
+                   | Some (_, xs) ->
+                     Array.iter
+                       (fun v ->
+                         Alcotest.(check bool)
+                           "CE xs finite >= 0"
+                           true
+                           (Float.is_finite v && v >= 0.0))
+                       xs)
+                 [ 1; 2; 18; 102 ];
+               match td.urr with
+               | None -> Alcotest.fail "missing URR probability table for Pu-241"
+               | Some u ->
+                 Alcotest.(check bool)
+                   "URR e_grid non-empty"
+                   true
+                   (Array.length u.e_grid_ev > 0);
+                 Alcotest.(check int) "URR n_bins" 16 u.n_bins)
+             ce.temps;
+           (match ce.nubar with
+            | None -> Alcotest.fail "missing nubar for Pu-241"
+            | Some nb ->
+              Alcotest.(check bool) "nubar.total Some" true (Option.is_some nb.total);
+              Alcotest.(check bool) "nubar.prompt Some" true (Option.is_some nb.prompt);
+              Alcotest.(check bool) "nubar.delayed Some" true (Option.is_some nb.delayed));
+           Alcotest.(check bool) "CE mf4 non-empty" true (Array.length ce.mf4 > 0);
+           Alcotest.(check bool) "CE mf5 non-empty" true (Array.length ce.mf5 > 0)))
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -487,5 +746,9 @@ let suite =
       test_errorr_native_collapse_and_psd
   ; Alcotest.test_case "mf35_lb5_lb6_and_nc_lty0" `Quick test_mf35_lb5_lb6_and_nc_lty0
   ; Alcotest.test_case "native_ce_and_mg_pipelines" `Quick test_native_ce_and_mg_pipelines
+  ; Alcotest.test_case
+      "real_endf_pu241_mg_and_ce_integration"
+      `Quick
+      test_real_endf_pu241_integration
   ]
 ;;

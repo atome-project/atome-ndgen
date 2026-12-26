@@ -425,6 +425,16 @@ let collect_seed_knots
        then (
          let e_hi_left = e_hi *. (1.0 -. 1e-9) in
          if e_hi_left > e_lo then push e_hi_left);
+       (match rr.rml with
+        | None -> ()
+        | Some rml ->
+          for sgi = 0 to Array.length rml.spin_groups - 1 do
+            let sg = rml.spin_groups.(sgi) in
+            for r_i = 0 to Array.length sg.resonances - 1 do
+              let er = Units.to_float sg.resonances.(r_i).er_ev in
+              if Float.is_finite er && er >= e_lo && er <= e_hi then push er
+            done
+          done);
        for li = 0 to Array.length rr.l_waves - 1 do
          let lw = rr.l_waves.(li) in
          for bi = 0 to Array.length lw.resonances_bw - 1 do
@@ -716,6 +726,7 @@ let reconstruct_chunk
       (s_mid : float#)
       (s0 : float#)
       (s1 : float#)
+      ~(chan_floor_scaled : float#)
       (exc : bool)
       (w_err : float#)
       (w_tol : float#)
@@ -724,9 +735,9 @@ let reconstruct_chunk
       =
       let s_lin = F.mul #0.5 (F.add s0 s1) in
       let ae = F.abs (F.sub s_mid s_lin) in
-      let abs_m = F.abs s_mid in
-      let tol = F.add (F.mul (F.of_float err) abs_m) (F.of_float err_floor) in
-      let rel = F.div ae (F.add abs_m (F.of_float err_floor_scaled)) in
+      let denom = F.add (F.abs s_mid) chan_floor_scaled in
+      let tol = F.mul (F.of_float err) denom in
+      let rel = F.div ae denom in
       let w_rel' = F.max rel w_rel in
       if F.to_float ae > F.to_float tol
          && F.to_float (F.sub ae tol) >= F.to_float (F.sub w_err w_tol)
@@ -766,12 +777,23 @@ let reconstruct_chunk
           and cm = F.of_float ch.(2)
           and fm = F.of_float ch.(3)
           and om = F.of_float ch.(4) in
-          let #(e1', we1, wt1, wr1) = check_chan tm t0 t1 false #0.0 #0.0 #0.0 in
-          let #(e2', we2, wt2, wr2) = check_chan elm el0 el1 e1' we1 wt1 wr1 in
-          let #(e3', we3, wt3, wr3) = check_chan cm c0 c1 e2' we2 wt2 wr2 in
-          let #(e4', we4, wt4, wr4) = check_chan fm f0 f1 e3' we3 wt3 wr3 in
+          let err_floor_scaled_u = F.of_float err_floor_scaled in
+          let ref_tot = F.max (F.abs tm) (F.mul #0.5 (F.add (F.abs t0) (F.abs t1))) in
+          let partial_floor_scaled = F.max err_floor_scaled_u (F.mul #1e-3 ref_tot) in
+          let #(e1', we1, wt1, wr1) =
+            check_chan tm t0 t1 ~chan_floor_scaled:err_floor_scaled_u false #0.0 #0.0 #0.0
+          in
+          let #(e2', we2, wt2, wr2) =
+            check_chan elm el0 el1 ~chan_floor_scaled:partial_floor_scaled e1' we1 wt1 wr1
+          in
+          let #(e3', we3, wt3, wr3) =
+            check_chan cm c0 c1 ~chan_floor_scaled:partial_floor_scaled e2' we2 wt2 wr2
+          in
+          let #(e4', we4, wt4, wr4) =
+            check_chan fm f0 f1 ~chan_floor_scaled:partial_floor_scaled e3' we3 wt3 wr3
+          in
           let #(exceeded, worst_err_u, worst_tol_u, worst_rel_u) =
-            check_chan om o0 o1 e4' we4 wt4 wr4
+            check_chan om o0 o1 ~chan_floor_scaled:partial_floor_scaled e4' we4 wt4 wr4
           in
           if exceeded
           then
@@ -1062,7 +1084,7 @@ let reconstruct_resolved
   reconstruct_resolved_par ~domains:1 ~mf2 ~mf3 ~cfg
 ;;
 
-(** Greedy forward chord thinning preserving
+(** Greedy forward [O(N)] slope-envelope chord thinning preserving
     [|y_k - y_lin(e_k)| <= err * |y_k| + err_floor] at every dropped interior knot. *)
 let thin_grid (g : pointwise_xs) ~(err : float) ~(err_floor : float) : pointwise_xs =
   let n = Array.length g.energies_ev in
@@ -1071,40 +1093,35 @@ let thin_grid (g : pointwise_xs) ~(err : float) ~(err_floor : float) : pointwise
   else (
     let es = g.energies_ev in
     let ys = g.sigma_b in
-    let[@inline] chord_ok i j =
-      let e0 = es.(i) in
-      let e1 = es.(j) in
-      let y0 = ys.(i) in
-      let y1 = ys.(j) in
-      let de = e1 -. e0 in
-      if de <= 0.0
-      then false
-      else (
-        let inv_de = 1.0 /. de in
-        let dy = y1 -. y0 in
-        let mutable ok = true in
-        let mutable k = i + 1 in
-        while k < j && ok do
-          let yk = ys.(k) in
-          let y_lin = y0 +. (dy *. (es.(k) -. e0) *. inv_de) in
-          let tol = (err *. abs_float yk) +. err_floor in
-          if abs_float (yk -. y_lin) > tol then ok <- false;
-          k <- k + 1
-        done;
-        ok)
-    in
     let keep = Array.make n 0 in
     let mutable n_keep = 1 in
     keep.(0) <- 0;
     let mutable i = 0 in
     while i < n - 1 do
+      let e0 = es.(i) in
+      let y0 = ys.(i) in
+      let mutable lo = -.Float.infinity in
+      let mutable hi = Float.infinity in
+      let mutable best_j = i + 1 in
       let mutable j = i + 1 in
-      while j + 1 < n && chord_ok i (j + 1) do
-        j <- j + 1
+      let mutable active = true in
+      while j < n && active do
+        let de = es.(j) -. e0 in
+        if de <= 0.0
+        then active <- false
+        else (
+          let inv_de = 1.0 /. de in
+          let dy = ys.(j) -. y0 in
+          let s = dy *. inv_de in
+          if s >= lo && s <= hi then best_j <- j;
+          let tol = (err *. abs_float ys.(j)) +. err_floor in
+          lo <- Float.max lo ((dy -. tol) *. inv_de);
+          hi <- Float.min hi ((dy +. tol) *. inv_de);
+          if lo > hi || j - best_j >= 16 then active <- false else j <- j + 1)
       done;
-      keep.(n_keep) <- j;
+      keep.(n_keep) <- best_j;
       n_keep <- n_keep + 1;
-      i <- j
+      i <- best_j
     done;
     let out_e = Array.make n_keep 0.0 in
     let out_s = Array.make n_keep 0.0 in
@@ -1116,7 +1133,8 @@ let thin_grid (g : pointwise_xs) ~(err : float) ~(err_floor : float) : pointwise
     { energies_ev = out_e; sigma_b = out_s })
 ;;
 
-(** Thins all 5 channels of a [reconstructed_nuclide] jointly on a shared energy grid. *)
+(** Thins all 5 channels of a [reconstructed_nuclide] jointly on a shared energy grid in
+    strictly [O(N)] time via exact slope-envelope chord intersection. *)
 let thin_nuclide (nuc : reconstructed_nuclide) ~(err : float) ~(err_floor : float)
   : reconstructed_nuclide
   =
@@ -1130,44 +1148,89 @@ let thin_nuclide (nuc : reconstructed_nuclide) ~(err : float) ~(err_floor : floa
     let c2 = nuc.capture.sigma_b in
     let c3 = nuc.fission.sigma_b in
     let c4 = nuc.other.sigma_b in
-    let[@inline] [@zero_alloc] chan_ok ys i j k frac =
-      let yk = ys.(k) in
-      let y_lin = ys.(i) +. ((ys.(j) -. ys.(i)) *. frac) in
-      abs_float (yk -. y_lin) <= (err *. abs_float yk) +. err_floor
-    in
-    let[@inline] chord_ok i j =
-      let e0 = es.(i) in
-      let de = es.(j) -. e0 in
-      if de <= 0.0
-      then false
-      else (
-        let inv_de = 1.0 /. de in
-        let mutable ok = true in
-        let mutable k = i + 1 in
-        while k < j && ok do
-          let frac = (es.(k) -. e0) *. inv_de in
-          if (not (chan_ok c0 i j k frac))
-             || (not (chan_ok c1 i j k frac))
-             || (not (chan_ok c2 i j k frac))
-             || (not (chan_ok c3 i j k frac))
-             || not (chan_ok c4 i j k frac)
-          then ok <- false;
-          k <- k + 1
-        done;
-        ok)
-    in
     let keep = Array.make n 0 in
     let mutable n_keep = 1 in
     keep.(0) <- 0;
     let mutable i = 0 in
     while i < n - 1 do
+      let e0 = es.(i) in
+      let y00 = c0.(i) in
+      let y10 = c1.(i) in
+      let y20 = c2.(i) in
+      let y30 = c3.(i) in
+      let y40 = c4.(i) in
+      let mutable lo0 = -.Float.infinity in
+      let mutable hi0 = Float.infinity in
+      let mutable lo1 = -.Float.infinity in
+      let mutable hi1 = Float.infinity in
+      let mutable lo2 = -.Float.infinity in
+      let mutable hi2 = Float.infinity in
+      let mutable lo3 = -.Float.infinity in
+      let mutable hi3 = Float.infinity in
+      let mutable lo4 = -.Float.infinity in
+      let mutable hi4 = Float.infinity in
+      let mutable best_j = i + 1 in
       let mutable j = i + 1 in
-      while j + 1 < n && chord_ok i (j + 1) do
-        j <- j + 1
+      let mutable active = true in
+      while j < n && active do
+        let de = es.(j) -. e0 in
+        if de <= 0.0
+        then active <- false
+        else (
+          let inv_de = 1.0 /. de in
+          let v0 = c0.(j) in
+          let v1 = c1.(j) in
+          let v2 = c2.(j) in
+          let v3 = c3.(j) in
+          let v4 = c4.(j) in
+          let dy0 = v0 -. y00 in
+          let dy1 = v1 -. y10 in
+          let dy2 = v2 -. y20 in
+          let dy3 = v3 -. y30 in
+          let dy4 = v4 -. y40 in
+          let s0 = dy0 *. inv_de in
+          let s1 = dy1 *. inv_de in
+          let s2 = dy2 *. inv_de in
+          let s3 = dy3 *. inv_de in
+          let s4 = dy4 *. inv_de in
+          if s0 >= lo0
+             && s0 <= hi0
+             && s1 >= lo1
+             && s1 <= hi1
+             && s2 >= lo2
+             && s2 <= hi2
+             && s3 >= lo3
+             && s3 <= hi3
+             && s4 >= lo4
+             && s4 <= hi4
+          then best_j <- j;
+          let t0 = (err *. abs_float v0) +. err_floor in
+          let t1 = (err *. abs_float v1) +. err_floor in
+          let t2 = (err *. abs_float v2) +. err_floor in
+          let t3 = (err *. abs_float v3) +. err_floor in
+          let t4 = (err *. abs_float v4) +. err_floor in
+          lo0 <- Float.max lo0 ((dy0 -. t0) *. inv_de);
+          hi0 <- Float.min hi0 ((dy0 +. t0) *. inv_de);
+          lo1 <- Float.max lo1 ((dy1 -. t1) *. inv_de);
+          hi1 <- Float.min hi1 ((dy1 +. t1) *. inv_de);
+          lo2 <- Float.max lo2 ((dy2 -. t2) *. inv_de);
+          hi2 <- Float.min hi2 ((dy2 +. t2) *. inv_de);
+          lo3 <- Float.max lo3 ((dy3 -. t3) *. inv_de);
+          hi3 <- Float.min hi3 ((dy3 +. t3) *. inv_de);
+          lo4 <- Float.max lo4 ((dy4 -. t4) *. inv_de);
+          hi4 <- Float.min hi4 ((dy4 +. t4) *. inv_de);
+          if lo0 > hi0
+             || lo1 > hi1
+             || lo2 > hi2
+             || lo3 > hi3
+             || lo4 > hi4
+             || j - best_j >= 16
+          then active <- false
+          else j <- j + 1)
       done;
-      keep.(n_keep) <- j;
+      keep.(n_keep) <- best_j;
       n_keep <- n_keep + 1;
-      i <- j
+      i <- best_j
     done;
     let n_k = n_keep in
     let sub arr =

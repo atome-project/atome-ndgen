@@ -97,13 +97,28 @@ let parse_tape (tape : Endf_record.tape) : (mf4_section list, E.t) result =
         match Endf_record.parse_cont_tape tape i with
         | Error e -> err_endf e
         | Ok head ->
+          let lvt = head.l1 in
           let ltt = head.l2 in
           if i + 1 >= n
           then err_endf Atome_error.Endf_record.Unexpected_eof_list_header
           else (
-            match Endf_record.parse_cont_tape tape (i + 1) with
-            | Error e -> err_endf e
-            | Ok cont ->
+            (* ENDF-6 §4.2: LVT=0 has a CONT record; LVT=1 stores a transformation-matrix
+               LIST record of length N1 = (NM+1)^2 immediately before the distribution. *)
+            let cont_res =
+              match lvt with
+              | 0 ->
+                (match Endf_record.parse_cont_tape tape (i + 1) with
+                 | Error e -> err_endf e
+                 | Ok cont -> Ok (cont, i + 2))
+              | 1 ->
+                (match Endf_record.read_list_tape tape (i + 1) with
+                 | Error e -> err_endf e
+                 | Ok (lr, next_idx) -> Ok (lr.head, next_idx))
+              | _ -> Error (E.Unsupported_law { mf = 4; law = lvt })
+            in
+            match cont_res with
+            | Error e -> Error e
+            | Ok (cont, data_idx) ->
               let li = cont.l1 in
               let lct = cont.l2 in
               let frame_res =
@@ -117,22 +132,22 @@ let parse_tape (tape : Endf_record.tape) : (mf4_section list, E.t) result =
                | Error e -> Error e
                | Ok frame ->
                  if ltt = 0 || li = 1
-                 then loop (i + 2) ({ mt; frame; data = Isotropic } :: acc)
+                 then loop data_idx ({ mt; frame; data = Isotropic } :: acc)
                  else if ltt = 1
                  then (
-                   match parse_legendre_tab2 tape (i + 2) with
+                   match parse_legendre_tab2 tape data_idx with
                    | Error e -> Error e
                    | Ok (legs, next_idx) ->
                      loop next_idx ({ mt; frame; data = Legendre legs } :: acc))
                  else if ltt = 2
                  then (
-                   match Endf_tab.parse_tab2_tape tape (i + 2) with
+                   match Endf_tab.parse_tab2_tape tape data_idx with
                    | Error e -> err_tab e
                    | Ok (tab2, next_idx) ->
                      loop next_idx ({ mt; frame; data = Tabulated tab2 } :: acc))
                  else if ltt = 3
                  then (
-                   match parse_legendre_tab2 tape (i + 2) with
+                   match parse_legendre_tab2 tape data_idx with
                    | Error e -> Error e
                    | Ok (legs, tab2_idx) ->
                      (match Endf_tab.parse_tab2_tape tape tab2_idx with

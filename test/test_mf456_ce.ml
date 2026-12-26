@@ -376,10 +376,60 @@ let test_physics_watt_mixed_lang1_and_ldg () =
       ]
     ^ "\n"
   in
-  match Mf6_correlated.parse_string mf6_simple with
+  (match Mf6_correlated.parse_string mf6_simple with
+   | Ok [ sec ] ->
+     Alcotest.(check int) "MF=6 3 products (LAW 0,3,4)" 3 (Array.length sec.products)
+   | Ok _ -> Alcotest.fail "expected 1 MF=6 section"
+   | Error e -> Alcotest.fail (Atome_error.Mf456.to_string e));
+  (* 7. MF=4 LVT=1 LTT=1 skips the transformation-matrix LIST (Pu-242 regression). *)
+  let mf4_lvt1 =
+    String.concat
+      "\n"
+      [ " 9.424200+4 2.399790+2          1          1          0          09446 4  2    1"
+      ; " 0.000000+0 2.399790+2          0          2          4          29446 4  2    2"
+      ; " 1.000000+0 2.801210-3 3.534970-6 4.96288-11                      9446 4  2    3"
+      ; " 0.000000+0 0.000000+0          0          0          1          19446 4  2    4"
+      ; "          1          2                                            9446 4  2    5"
+      ; " 0.000000+0 1.000000+5          0          0          1          09446 4  2    6"
+      ; " 2.500000-1                                                       9446 4  2    7"
+      ; "                                                                  9446 0  0    8"
+      ]
+    ^ "\n"
+  in
+  (match Mf4_angle.parse_string mf4_lvt1 with
+   | Ok [ sec ] ->
+     Alcotest.(check bool) "MF=4 LVT=1 CM frame" true (sec.frame = Mf4_angle.Cm);
+     (match sec.data with
+      | Mf4_angle.Legendre _ ->
+        Alcotest.(check (float 1e-12))
+          "MF=4 LVT=1 Legendre eval_pdf"
+          (0.5 *. (1.0 +. (3.0 *. 0.25 *. 1.0)))
+          (Mf4_angle.eval_pdf sec ~e_ev:1.0e5 ~mu:1.0)
+      | _ -> Alcotest.fail "expected Legendre data for MF=4 LVT=1 LTT=1")
+   | Ok _ -> Alcotest.fail "expected 1 MF=4 LVT=1 section"
+   | Error e -> Alcotest.fail (Atome_error.Mf456.to_string e));
+  (* 8. MF=6 LAW=-5 references MF=5 and carries 0 records before next product. *)
+  let mf6_neg_law =
+    String.concat
+      "\n"
+      [ " 9.223800+4 2.370000+2          0          2          2          09228 6 18    1"
+      ; " 1.000000+0 1.000000+0          0         -5          1          29228 6 18    2"
+      ; "          2          2                                            9228 6 18    3"
+      ; " 1.000000+0 1.000000+0 2.000000+7 1.000000+0                      9228 6 18    4"
+      ; " 0.000000+0 0.000000+0          0          4          1          29228 6 18    5"
+      ; "          2          2                                            9228 6 18    6"
+      ; " 1.000000+0 1.000000+0 2.000000+7 1.000000+0                      9228 6 18    7"
+      ; "                                                                  9228 0  0    8"
+      ]
+    ^ "\n"
+  in
+  match Mf6_correlated.parse_string mf6_neg_law with
   | Ok [ sec ] ->
-    Alcotest.(check int) "MF=6 3 products (LAW 0,3,4)" 3 (Array.length sec.products)
-  | Ok _ -> Alcotest.fail "expected 1 MF=6 section"
+    Alcotest.(check int) "MF=6 2 products (LAW -5, 4)" 2 (Array.length sec.products);
+    (match sec.products.(0).data, sec.products.(1).data with
+     | Mf6_correlated.Unknown_law0, Mf6_correlated.Discrete_recoil_law4 -> ()
+     | _ -> Alcotest.fail "unexpected parsed law_data for MF=6 LAW=-5")
+  | Ok _ -> Alcotest.fail "expected 1 MF=6 LAW=-5 section"
   | Error e -> Alcotest.fail (Atome_error.Mf456.to_string e)
 ;;
 
