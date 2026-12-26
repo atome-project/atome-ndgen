@@ -81,3 +81,16 @@ val bondarenko_shielded
   :  Njoy_pipeline.prob_table
   -> sigma0_b:float
   -> float * float * float * float
+
+(** Zero-alloc unboxed current-weighted ([P1]) Bondarenko self-shielded cross sections
+    [#(tot_p1, ela_p1)] using weight [prob / (t + sigma0_b)^2]. *)
+val bondarenko_shielded_p1_u
+  :  Njoy_pipeline.prob_table
+  -> sigma0_b:float#
+  -> #(float# * float#)
+[@@zero_alloc]
+
+(** Computes current-weighted ([P1]) Bondarenko self-shielded cross sections
+    [(tot_p1, ela_p1)] in barns at background dilution [sigma0_b] from a probability
+    table. *)
+val bondarenko_shielded_p1 : Njoy_pipeline.prob_table -> sigma0_b:float -> float * float

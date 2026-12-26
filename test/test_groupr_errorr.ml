@@ -1434,6 +1434,330 @@ let test_groupr_v4_parity_physics_fixes () =
     Alcotest.(check bool) "LSSF=0 URR elastic populates scatter_l[1]" true has_nz
 ;;
 
+let test_groupr_v5_parity_physics_fixes () =
+  let zai =
+    match Nuclide_id.make ~z:92 ~a:238 ~isomer:0 with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Atome_error.Nuclide_id.to_string e)
+  in
+  let p = Njoy_pipeline.default_iwt4_params in
+  (* 1. URR P1 current-weighted Bondarenko (1/(t+s0)^2) < P0 (1/(t+s0)) < inf. *)
+  let tbl : Njoy_pipeline.prob_table =
+    { Njoy_pipeline.energy_ev = Units.ev 4.0e4
+    ; bands =
+        [| { prob = 0.5
+           ; tot_b = Units.barn 10.0
+           ; ela_b = Units.barn 8.0
+           ; fis_b = Units.barn 0.0
+           ; cap_b = Units.barn 2.0
+           }
+         ; { prob = 0.5
+           ; tot_b = Units.barn 50.0
+           ; ela_b = Units.barn 40.0
+           ; fis_b = Units.barn 0.0
+           ; cap_b = Units.barn 10.0
+           }
+        |]
+    }
+  in
+  let s0 = 30.0 in
+  let tot_inf, _, _, _ = Purr.bondarenko_shielded tbl ~sigma0_b:1.0e10 in
+  let tot_p0, ela_p0, _, _ = Purr.bondarenko_shielded tbl ~sigma0_b:s0 in
+  let tot_p1, ela_p1 = Purr.bondarenko_shielded_p1 tbl ~sigma0_b:s0 in
+  let w0_a = 0.5 /. (10.0 +. s0) in
+  let w0_b = 0.5 /. (50.0 +. s0) in
+  let w1_a = w0_a /. (10.0 +. s0) in
+  let w1_b = w0_b /. (50.0 +. s0) in
+  let exp_tot_p1 = ((w1_a *. 10.0) +. (w1_b *. 50.0)) /. (w1_a +. w1_b) in
+  let exp_ela_p1 = ((w1_a *. 8.0) +. (w1_b *. 40.0)) /. (w1_a +. w1_b) in
+  Alcotest.(check (float 1e-12)) "URR P1 tot matches 1/(t+s0)^2" exp_tot_p1 tot_p1;
+  Alcotest.(check (float 1e-12)) "URR P1 ela matches 1/(t+s0)^2" exp_ela_p1 ela_p1;
+  Alcotest.(check bool)
+    (Printf.sprintf "URR P1 %.6f < P0 %.6f < inf %.6f" tot_p1 tot_p0 tot_inf)
+    true
+    (tot_p1 < tot_p0 && tot_p0 < tot_inf && ela_p1 < ela_p0);
+  let es_u = [| 2.0e4; 8.0e4 |] in
+  let xs_u : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_u; sigma_b = [| 30.0; 30.0 |] }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_u; sigma_b = [| 24.0; 24.0 |] }
+    ; capture = { energies_ev = es_u; sigma_b = [| 6.0; 6.0 |] }
+    ; fission = { energies_ev = es_u; sigma_b = [| 0.0; 0.0 |] }
+    ; other = { energies_ev = es_u; sigma_b = [| 0.0; 0.0 |] }
+    }
+  in
+  let cfg_u : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array [| 6.0e4; 3.0e4 |]
+    ; legendre_order_max = 1
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic p
+    ; temps_k = [| Units.kelvin 900.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10; s0 |]
+    }
+  in
+  let tbl2 = { tbl with energy_ev = Units.ev 8.0e4 } in
+  let ni_u : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 237.0
+    ; temps =
+        [| { temp_k = Units.kelvin 900.0
+           ; xs = xs_u
+           ; urr_tables = [| { tbl with energy_ev = Units.ev 2.0e4 }; tbl2 |]
+           }
+        |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  (match Groupr.collapse_nuclide ~urr_lssf:1 ~cfg:cfg_u ni_u with
+   | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+   | Ok gn ->
+     (* f_factors layout: [rx * (nt*ns0*ng) + t*(ns0*ng) + s0*ng + g] *)
+     let f_tot = gn.f_factors.((0 * 2) + 1) in
+     let f_p1 = gn.f_factors.((4 * 2) + 1) in
+     Alcotest.(check bool)
+       (Printf.sprintf "LSSF=1 URR f_p1_transport=%.6f < f_total=%.6f" f_p1 f_tot)
+       true
+       (f_p1 < f_tot));
+  (* 2. iwt=-4 flux continuity across fehi=4000 eV (sigpot_b = sigma_tot = 11.2 b). *)
+  let es_f = [| 3000.0; 3999.99; 4000.01; 6000.0 |] in
+  let xs_f : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_f; sigma_b = [| 11.2; 11.2; 11.2; 11.2 |] }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_f; sigma_b = [| 10.2; 10.2; 9.2; 9.2 |] }
+    ; capture = { energies_ev = es_f; sigma_b = [| 1.0; 1.0; 2.0; 2.0 |] }
+    ; fission = { energies_ev = es_f; sigma_b = [| 0.0; 0.0; 0.0; 0.0 |] }
+    ; other = { energies_ev = es_f; sigma_b = [| 0.0; 0.0; 0.0; 0.0 |] }
+    }
+  in
+  let cfg_f : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array [| 5530.8; 3354.6 |]
+    ; legendre_order_max = 0
+    ; weight_mode =
+        Njoy_pipeline.Iwt_neg4_slowing_down
+          { iwt4 = p
+          ; fehi_ev = Units.ev 4000.0
+          ; sigpot_b = Units.barn 11.2
+          ; nflmax = 5000
+          }
+    ; temps_k = [| Units.kelvin 900.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10; 30.0 |]
+    }
+  in
+  let ni_f : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 237.0
+    ; temps = [| { temp_k = Units.kelvin 900.0; xs = xs_f; urr_tables = [||] } |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  (match Groupr.collapse_nuclide ~cfg:cfg_f ni_f with
+   | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+   | Ok gn ->
+     let f_cap = gn.f_factors.((1 * 2) + 1) in
+     let cap_inf = gn.sigma_inf.(2 * 1) in
+     let cap_30 = f_cap *. cap_inf in
+     let exp_cap =
+       ((1.0 *. log (4000.0 /. 3354.6)) +. (2.0 *. log (5530.8 /. 4000.0)))
+       /. log (5530.8 /. 3354.6)
+     in
+     let rel = abs_float (cap_30 -. exp_cap) /. exp_cap in
+     Alcotest.(check bool)
+       (Printf.sprintf
+          "iwt=-4 fehi continuity cap_30=%.5f vs exact=%.5f (rel=%.4f)"
+          cap_30
+          exp_cap
+          rel)
+       true
+       (rel < 0.01));
+  (* 3. Pointwise MF=3 discrete inelastic captures a narrow spike missed by 8-pt GL. *)
+  let mf3_spike : Mf3_xs.mf3_section =
+    { mt = 51
+    ; qm_ev = Units.ev (-1.0e6)
+    ; qi_ev = Units.ev (-1.0e6)
+    ; lr = 0
+    ; table =
+        { Endf_tab.c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { nbt = 5; law = Endf_tab.Lin_lin } |]
+        ; x = [| 2.23e6; 2.48e6; 2.50e6; 2.52e6; 3.68e6 |]
+        ; y = [| 0.1; 0.1; 10.1; 0.1; 0.1 |]
+        }
+    }
+  in
+  let b_sp = [| 3.68e6; 2.23e6; 1.0e6 |] in
+  let csr_sp =
+    Groupr.elastic_transfer_csr
+      ~awr:55.0
+      ~max_l:0
+      ~bounds_ev:b_sp
+      ~flux:[| 1.0; 1.0 |]
+      ~sigma_el:{ Reconr.energies_ev = [| 1.0e6; 3.68e6 |]; sigma_b = [| 0.0; 0.0 |] }
+      ~mf4_el:None
+      ~mf3:[ mf3_spike ]
+      ~iwt4:p
+      ()
+  in
+  let p0_sp = csr_sp.(0) in
+  let mutable ds_sp = 0.0 in
+  for k = p0_sp.indptr.(1) to p0_sp.indptr.(2) - 1 do
+    if p0_sp.indices.(k) = 0 then ds_sp <- ds_sp +. p0_sp.values.(k)
+  done;
+  let mutable self_sp = 0.0 in
+  for k = p0_sp.indptr.(0) to p0_sp.indptr.(1) - 1 do
+    if p0_sp.indices.(k) = 0 then self_sp <- self_sp +. p0_sp.values.(k)
+  done;
+  let tot_sp = ds_sp +. self_sp in
+  (* Compute exact iwt=4 flux-weighted average of the triangular spike. *)
+  let eval_w e = Groupr.eval_iwt4 p e in
+  let n_ref = 2000 in
+  let e_a = 2.23e6 in
+  let e_b = 3.68e6 in
+  let h = (e_b -. e_a) /. float_of_int n_ref in
+  let mutable num_ref = 0.0 in
+  let mutable den_ref = 0.0 in
+  for k = 0 to n_ref - 1 do
+    let e = e_a +. ((float_of_int k +. 0.5) *. h) in
+    let sig_v =
+      if e < 2.48e6 || e > 2.52e6
+      then 0.1
+      else 0.1 +. (10.0 *. (1.0 -. (abs_float (e -. 2.50e6) /. 2.0e4)))
+    in
+    let w = eval_w e in
+    num_ref <- num_ref +. (w *. sig_v *. h);
+    den_ref <- den_ref +. (w *. h)
+  done;
+  let exp_ds = num_ref /. den_ref in
+  let rel_sp = abs_float (tot_sp -. exp_ds) /. exp_ds in
+  Alcotest.(check bool)
+    (Printf.sprintf
+       "Pointwise MF=3 discrete inel spike total=%.5f (0->1=%.5f, 0->0=%.5f) vs \
+        exact=%.5f (rel=%.4f)"
+       tot_sp
+       ds_sp
+       self_sp
+       exp_ds
+       rel_sp)
+    true
+    (rel_sp < 0.01 && ds_sp > 0.24);
+  (* 4. Kalbach-Mann MF=6 LAW=1 LANG=2 Legendre moments (LAB explicit a & CM systematics). *)
+  let mk_tab1_const lo hi y : Endf_tab.tab1 =
+    { Endf_tab.c1 = 0.0
+    ; c2 = 0.0
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+    ; x = [| lo; hi |]
+    ; y = [| y; y |]
+    }
+  in
+  let a_ex = 1.5 in
+  let r_ex = 0.8 in
+  let km_lab : Mf6_correlated.mf6_section =
+    { mt = 91
+    ; frame_lab = true
+    ; products =
+        [| { zap = 1.0
+           ; awp = 1.0
+           ; lip = 0
+           ; law = 1
+           ; yield = mk_tab1_const 1.0e5 2.0e7 1.0
+           ; data =
+               Mf6_correlated.Continuum_law1
+                 { lang = 2
+                 ; lep = 2
+                 ; entries =
+                     [| { e_in_ev = 1.4e7
+                        ; nd = 0
+                        ; e_out_ev = [| 4.0e6; 5.0e6 |]
+                        ; b_coeffs = [| [| 1.0; r_ex; a_ex |]; [| 1.0; r_ex; a_ex |] |]
+                        }
+                     |]
+                 }
+           }
+        |]
+    }
+  in
+  let bounds_km = [| 2.0e7; 1.0e6; 1.0e5 |] in
+  let tm_lab =
+    Mf6_correlated.transfer_moments
+      ~za:11023
+      ~awr:22.79
+      km_lab
+      ~e_in_ev:1.4e7
+      ~bounds_ev:bounds_km
+      ~max_l:2
+  in
+  let coth_a = cosh a_ex /. sinh a_ex in
+  let exp_r1 = coth_a -. (1.0 /. a_ex) in
+  let exp_p1 = r_ex *. exp_r1 in
+  let exp_p2 = 1.0 -. (3.0 *. exp_r1 /. a_ex) in
+  Alcotest.(check (float 1e-10)) "Kalbach-Mann LAB P0 == 1" 1.0 tm_lab.(0).(0);
+  Alcotest.(check (float 1e-10)) "Kalbach-Mann LAB P1 exact" exp_p1 tm_lab.(1).(0);
+  Alcotest.(check (float 1e-10)) "Kalbach-Mann LAB P2 exact" exp_p2 tm_lab.(2).(0);
+  let km_cm : Mf6_correlated.mf6_section =
+    { mt = 91
+    ; frame_lab = false
+    ; products =
+        [| { zap = 1.0
+           ; awp = 1.0
+           ; lip = 0
+           ; law = 1
+           ; yield = mk_tab1_const 1.0e5 2.0e7 1.0
+           ; data =
+               Mf6_correlated.Continuum_law1
+                 { lang = 2
+                 ; lep = 2
+                 ; entries =
+                     [| { e_in_ev = 1.4e7
+                        ; nd = 0
+                        ; e_out_ev = [| 6.0e6; 7.0e6 |]
+                        ; b_coeffs = [| [| 1.0; 0.8 |]; [| 1.0; 0.8 |] |]
+                        }
+                     |]
+                 }
+           }
+        |]
+    }
+  in
+  let tm_cm_no_boost =
+    Mf6_correlated.transfer_moments
+      ~za:11023
+      ~awr:0.0
+      km_cm
+      ~e_in_ev:1.4e7
+      ~bounds_ev:bounds_km
+      ~max_l:1
+  in
+  let tm_cm_boost =
+    Mf6_correlated.transfer_moments
+      ~za:11023
+      ~awr:22.79
+      km_cm
+      ~e_in_ev:1.4e7
+      ~bounds_ev:bounds_km
+      ~max_l:1
+  in
+  let p1_cm = tm_cm_no_boost.(1).(0) in
+  let p1_lab = tm_cm_boost.(1).(0) in
+  Alcotest.(check bool)
+    (Printf.sprintf "Kalbach-Mann CM->LAB P1_lab=%.5f > P1_cm=%.5f > 0" p1_lab p1_cm)
+    true
+    (p1_cm > 0.0 && p1_lab > p1_cm)
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -1465,5 +1789,9 @@ let suite =
       "groupr_v4_parity_physics_fixes"
       `Quick
       test_groupr_v4_parity_physics_fixes
+  ; Alcotest.test_case
+      "groupr_v5_parity_physics_fixes"
+      `Quick
+      test_groupr_v5_parity_physics_fixes
   ]
 ;;

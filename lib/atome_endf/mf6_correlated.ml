@@ -226,7 +226,140 @@ let find_group (bounds_ev : float array) (e : float) : int option =
     loop 0 g)
 ;;
 
+let gl4_x : float iarray =
+  [: -0.86113631159405257
+   ; -0.33998104358485626
+   ; 0.33998104358485626
+   ; 0.86113631159405257
+  :]
+;;
+
+let gl4_w : float iarray =
+  [: 0.34785484513745386; 0.65214515486254614; 0.65214515486254614; 0.34785484513745386 :]
+;;
+
+let legendre_p (l : int) (mu : float) : float =
+  if l <= 0
+  then 1.0
+  else if l = 1
+  then mu
+  else (
+    let mutable p0 = 1.0 in
+    let mutable p1 = mu in
+    for k = 2 to l do
+      let pk =
+        ((float_of_int ((2 * k) - 1) *. mu *. p1) -. (float_of_int (k - 1) *. p0))
+        /. float_of_int k
+      in
+      p0 <- p1;
+      p1 <- pk
+    done;
+    p1)
+;;
+
+(** Semi-empirical neutron separation energy [S_n] (MeV) for ENDF-6 §6.2.3.2 Kalbach-Mann
+    slope systematics. *)
+let kalbach_sep_energy_n ~(z : float) ~(a : float) : float =
+  if a <= 1.0
+  then 0.0
+  else (
+    let ac = a +. 1.0 in
+    let zc = z in
+    let na = a -. z in
+    let nc = ac -. zc in
+    let ac_13 = ac ** (1.0 /. 3.0) in
+    let a_13 = a ** (1.0 /. 3.0) in
+    let ac_23 = ac_13 *. ac_13 in
+    let a_23 = a_13 *. a_13 in
+    let ac_43 = ac_23 *. ac_23 in
+    let a_43 = a_23 *. a_23 in
+    let d_nc_zc = nc -. zc in
+    let d_na_z = na -. z in
+    (15.68 *. (ac -. a))
+    -. (28.07 *. ((d_nc_zc *. d_nc_zc /. ac) -. (d_na_z *. d_na_z /. a)))
+    -. (18.56 *. (ac_23 -. a_23))
+    +. (33.22 *. ((d_nc_zc *. d_nc_zc /. ac_43) -. (d_na_z *. d_na_z /. a_43)))
+    -. (0.717 *. ((zc *. zc /. ac_13) -. (z *. z /. a_13)))
+    +. (1.211 *. ((zc *. zc /. ac) -. (z *. z /. a))))
+;;
+
+(** ENDF-6 §6.2.3.2 Kalbach-Mann angular slope parameter [a(e_in, e_out)]. *)
+let kalbach_slope_a ~(e_in_ev : float) ~(e_out_ev : float) ~(z : float) ~(a : float)
+  : float
+  =
+  let sa = Float.max 0.0 (kalbach_sep_energy_n ~z ~a) in
+  let ea = (e_in_ev *. 1e-6 *. (a /. (a +. 1.0))) +. sa in
+  let eb = (e_out_ev *. 1e-6) +. sa in
+  if ea <= 0.0 || eb <= 0.0
+  then 0.0
+  else (
+    let r1 = Float.min ea 130.0 in
+    let r3 = Float.min ea 41.0 in
+    let x1 = r1 *. eb /. ea in
+    let x3 = r3 *. eb /. ea in
+    (0.04 *. x1) +. (1.8e-6 *. x1 *. x1 *. x1) +. (6.7e-7 *. 0.5 *. x3 *. x3 *. x3 *. x3))
+;;
+
+(** Analytic Legendre moments [M_l = integral_{-1}^1 P_l(mu) f_KM(mu) dmu] for
+    Kalbach-Mann ([LANG=2]) angular distributions. *)
+let kalbach_moments ~(a : float) ~(r : float) ~(max_l : int) : float array =
+  let n_l = max 0 max_l + 1 in
+  let out = Array.make n_l 0.0 in
+  out.(0) <- 1.0;
+  if max_l >= 1
+  then (
+    let r1, r2, r3 =
+      if a <= 1e-6
+      then a /. 3.0, a *. a /. 15.0, a *. a *. a /. 105.0
+      else if a < 1e-2
+      then (
+        let a2 = a *. a in
+        ( a /. 3.0 *. (1.0 -. (a2 /. 15.0) +. (2.0 *. a2 *. a2 /. 315.0))
+        , a2 /. 15.0 *. (1.0 -. (2.0 *. a2 /. 21.0))
+        , a *. a2 /. 105.0 *. (1.0 -. (a2 /. 9.0)) ))
+      else (
+        let coth = if a < 30.0 then cosh a /. sinh a else 1.0 in
+        let inv_a = 1.0 /. a in
+        let v1 = coth -. inv_a in
+        let v2 = 1.0 -. (3.0 *. inv_a *. v1) in
+        let v3 = v1 -. (5.0 *. inv_a *. v2) in
+        v1, v2, v3)
+    in
+    out.(1) <- r *. r1;
+    if max_l >= 2 then out.(2) <- r2;
+    if max_l >= 3 then out.(3) <- r *. r3;
+    if max_l >= 4 && a > 1e-2
+    then (
+      let inv_a = 1.0 /. a in
+      let mutable r_prev2 = r2 in
+      let mutable r_prev1 = r3 in
+      for l = 4 to max_l do
+        let rl = r_prev2 -. (float_of_int ((2 * l) - 1) *. inv_a *. r_prev1) in
+        out.(l) <- (if l land 1 = 1 then r *. rl else rl);
+        r_prev2 <- r_prev1;
+        r_prev1 <- rl
+      done));
+  out
+;;
+
+(** Overflow-safe Kalbach-Mann angular PDF [f_KM(mu)] normalized on [[-1, 1]]. *)
+let kalbach_pdf ~(a : float) ~(r : float) ~(mu : float) : float =
+  if a <= 1e-4
+  then
+    0.5
+    *. (1.0 +. (r *. a *. mu) +. (0.5 *. a *. a *. mu *. mu))
+    /. (1.0 +. (a *. a /. 6.0))
+  else if a > 20.0
+  then
+    0.5
+    *. a
+    *. (((1.0 +. r) *. exp (a *. (mu -. 1.0))) +. ((1.0 -. r) *. exp (-.a *. (mu +. 1.0))))
+  else 0.5 *. a /. sinh a *. (cosh (a *. mu) +. (r *. sinh (a *. mu)))
+;;
+
 let transfer_moments
+  ?(za = 0)
+  ?(awr = 0.0)
   (sec : mf6_section)
   ~(e_in_ev : float)
   ~(bounds_ev : float array)
@@ -235,6 +368,22 @@ let transfer_moments
   =
   let g = max 0 (Array.length bounds_ev - 1) in
   let out = Array.init (max 0 max_l + 1) (fun _ -> Array.make g 0.0) in
+  let z_f, a_f =
+    if za > 0
+    then (
+      let a_int = za mod 1000 in
+      let a_val =
+        if a_int > 0
+        then float_of_int a_int
+        else if awr > 0.0
+        then Float.round awr
+        else 0.0
+      in
+      float_of_int (za / 1000), a_val)
+    else if awr > 0.0
+    then 0.45 *. awr, awr
+    else 0.0, 0.0
+  in
   let neutron_prod =
     Array.find_opt (fun (p : product) -> abs_float (p.zap -. 1.0) < 1e-6) sec.products
   in
@@ -289,16 +438,75 @@ let transfer_moments
                else 0.5 *. (en.e_out_ev.(j + 1) -. en.e_out_ev.(j - 1))
              in
              let w = f0 *. de in
-             match find_group bounds_ev e_out with
-             | None -> ()
-             | Some dst ->
-               tmp.(dst) <- tmp.(dst) +. w;
-               sum0 <- sum0 +. w;
-               if lang = 1
-               then
-                 for l = 1 to min (max 0 max_l) (Array.length bc - 1) do
-                   tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (bc.(l) *. de)
-                 done
+             if lang = 2
+             then (
+               let r =
+                 if Array.length bc >= 2
+                 then Float.max 0.0 (Float.min 1.0 bc.(1))
+                 else 0.0
+               in
+               let a_km =
+                 if Array.length bc >= 3 && bc.(2) > 0.0
+                 then bc.(2)
+                 else if a_f > 0.0
+                 then kalbach_slope_a ~e_in_ev:en.e_in_ev ~e_out_ev:e_out ~z:z_f ~a:a_f
+                 else 0.0
+               in
+               if sec.frame_lab || awr <= 0.0
+               then (
+                 match find_group bounds_ev e_out with
+                 | None -> ()
+                 | Some dst ->
+                   tmp.(dst) <- tmp.(dst) +. w;
+                   sum0 <- sum0 +. w;
+                   if max_l >= 1
+                   then (
+                     let mom = kalbach_moments ~a:a_km ~r ~max_l in
+                     for l = 1 to max_l do
+                       tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom.(l))
+                     done))
+               else (
+                 let v_cm = sqrt (Float.max 0.0 en.e_in_ev) /. (awr +. 1.0) in
+                 let v_out = sqrt (Float.max 0.0 e_out) in
+                 for im = 0 to 3 do
+                   let mu_cm = Iarray.get gl4_x im in
+                   let w_mu = Iarray.get gl4_w im in
+                   let p_mu = kalbach_pdf ~a:a_km ~r ~mu:mu_cm in
+                   let e_lab =
+                     Float.max
+                       0.0
+                       (e_out +. (v_cm *. v_cm) +. (2.0 *. mu_cm *. v_out *. v_cm))
+                   in
+                   let mu_lab =
+                     if e_lab > 0.0
+                     then
+                       Float.max
+                         (-1.0)
+                         (Float.min 1.0 (((v_out *. mu_cm) +. v_cm) /. sqrt e_lab))
+                     else 0.0
+                   in
+                   let w_pt = w *. w_mu *. p_mu in
+                   match find_group bounds_ev e_lab with
+                   | None -> ()
+                   | Some dst ->
+                     tmp.(dst) <- tmp.(dst) +. w_pt;
+                     sum0 <- sum0 +. w_pt;
+                     for l = 1 to max_l do
+                       tmp.((l * g) + dst)
+                       <- tmp.((l * g) + dst) +. (w_pt *. legendre_p l mu_lab)
+                     done
+                 done))
+             else (
+               match find_group bounds_ev e_out with
+               | None -> ()
+               | Some dst ->
+                 tmp.(dst) <- tmp.(dst) +. w;
+                 sum0 <- sum0 +. w;
+                 if lang = 1
+                 then
+                   for l = 1 to min (max 0 max_l) (Array.length bc - 1) do
+                     tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (bc.(l) *. de)
+                   done)
            done;
            if sum0 > 0.0
            then (

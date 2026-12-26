@@ -60,9 +60,13 @@ val parse_tape : Endf_record.tape -> (mf6_section list, Atome_error.Mf456.t) res
 val parse_string : string -> (mf6_section list, Atome_error.Mf456.t) result
 
 (** Computes Legendre [l = 0..max_l] outgoing-group transfer vector for incident energy
-    [e_in_ev] into descending energy bounds [E_0 > ... > E_G] (first neutron product). *)
+    [e_in_ev] into descending energy bounds [E_0 > ... > E_G] (first neutron product).
+    Optional [za] and [awr] enable ENDF-6 §6.2.3.2 Kalbach-Mann ([LANG=2]) slope
+    systematics and CM-to-LAB kinematics. *)
 val transfer_moments
-  :  mf6_section
+  :  ?za:int
+  -> ?awr:float
+  -> mf6_section
   -> e_in_ev:float
   -> bounds_ev:float array
   -> max_l:int

@@ -543,3 +543,36 @@ let bondarenko_shielded (tbl : Njoy_pipeline.prob_table) ~(sigma0_b : float) =
   let #(tot, ela, fis, cap) = bondarenko_shielded_u tbl ~sigma0_b:(F.of_float sigma0_b) in
   F.to_float tot, F.to_float ela, F.to_float fis, F.to_float cap
 ;;
+
+let[@zero_alloc] bondarenko_shielded_p1_u
+  (tbl : Njoy_pipeline.prob_table)
+  ~(sigma0_b : float#)
+  : #(float# * float#)
+  =
+  let bands = tbl.bands in
+  let mutable w1_sum = #0.0 in
+  let mutable tot_num = #0.0 in
+  let mutable ela_num = #0.0 in
+  for i = 0 to Array.length bands - 1 do
+    let b = bands.(i) in
+    let t = F.of_float (Units.to_float b.tot_b) in
+    let d = F.add t sigma0_b in
+    if F.to_float d > 0.0
+    then (
+      let inv_d = F.div #1.0 d in
+      let w1 = F.mul (F.of_float b.prob) (F.mul inv_d inv_d) in
+      w1_sum <- F.add w1_sum w1;
+      tot_num <- F.add tot_num (F.mul w1 t);
+      ela_num <- F.add ela_num (F.mul w1 (F.of_float (Units.to_float b.ela_b))))
+  done;
+  if F.to_float w1_sum <= 0.0
+  then #(#0.0, #0.0)
+  else (
+    let inv = F.div #1.0 w1_sum in
+    #(F.mul tot_num inv, F.mul ela_num inv))
+;;
+
+let bondarenko_shielded_p1 (tbl : Njoy_pipeline.prob_table) ~(sigma0_b : float) =
+  let #(tot, ela) = bondarenko_shielded_p1_u tbl ~sigma0_b:(F.of_float sigma0_b) in
+  F.to_float tot, F.to_float ela
+;;
