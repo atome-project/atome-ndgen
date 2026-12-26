@@ -950,8 +950,27 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
              then None
              else (
                let za = Nuclide_id.to_int c.zai / 10 in
+               let broadened_t0 =
+                 if Array.length c.broadened > 0 then Some (snd c.broadened.(0)) else None
+               in
+               let mf5_fission =
+                 List.find_opt (fun (s : Mf5_energy.mf5_section) -> s.mt = 18) c.mf5
+               in
+               let xs_ctx : Errorr_native.weight_context =
+                 { iwt4 = Njoy_pipeline.default_iwt4_params
+                 ; broadened_t0
+                 ; mf3 = c.mf3
+                 ; nubars = c.nubars
+                 ; mf5_fission
+                 ; chi_prompt =
+                     (if Array.exists (fun v -> v > 0.0) gn.chi_prompt
+                      then Some gn.chi_prompt
+                      else None)
+                 }
+               in
                Some
                  (Errorr_native.collapse_to_errorr_tape
+                    ~xs_ctx
                     ~mat:c.mat
                     ~za
                     ~awr:c.awr

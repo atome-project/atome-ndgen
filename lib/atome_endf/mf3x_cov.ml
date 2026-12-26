@@ -47,7 +47,7 @@ let parse_ni_list (lr : Endf_record.list_rec) : ni_sub =
     let lt = if ls > 0 && ls < np && lb <= 4 then ls else 0 in
     let nk = np - lt in
     let ek = Array.init nk (fun i -> lr.values.(2 * i)) in
-    let f_vals = Array.init nk (fun i -> lr.values.((2 * i) + 1)) in
+    let f_vals = Array.init np (fun i -> lr.values.((2 * i) + 1)) in
     let el = if lt > 0 then Array.init lt (fun i -> lr.values.(2 * (nk + i))) else [||] in
     { lb; ls; ek; el; f_vals }
   | 5 | 7 ->
@@ -151,8 +151,9 @@ let parse_tape (tape : Endf_record.tape) : (cov_section list, R.t) result =
           if mf = 35
           then (
             (* ENDF-6 §35.2: HEAD(ZA, AWR, 0, 0, NK, 0) followed directly by NK LISTs.
-               When multiple incident-energy subsections exist, pick the one straddling 1
-               MeV (or the last subsection if none straddles 1 MeV). *)
+               When multiple incident-energy subsections exist, pick the one straddling 2
+               MeV (matching NJOY2016 ERRORR [efmean = 2.0e6]), falling back to 1 MeV or
+               the last subsection. *)
             let nk = head.n1 in
             match read_ni_raw nk (i + 1) [] with
             | Error e -> Error e
@@ -163,12 +164,19 @@ let parse_tape (tape : Endf_record.tape) : (cov_section list, R.t) result =
                 | [ (_, _, ni) ] -> [| ni |]
                 | _ ->
                   (match
-                     List.find_opt (fun (e1, e2, _) -> e1 <= 1.0e6 && 1.0e6 <= e2) raw_nis
+                     List.find_opt (fun (e1, e2, _) -> e1 <= 2.0e6 && 2.0e6 <= e2) raw_nis
                    with
                    | Some (_, _, ni) -> [| ni |]
                    | None ->
-                     let _, _, last_ni = List.nth raw_nis (List.length raw_nis - 1) in
-                     [| last_ni |])
+                     (match
+                        List.find_opt
+                          (fun (e1, e2, _) -> e1 <= 1.0e6 && 1.0e6 <= e2)
+                          raw_nis
+                      with
+                      | Some (_, _, ni) -> [| ni |]
+                      | None ->
+                        let _, _, last_ni = List.nth raw_nis (List.length raw_nis - 1) in
+                        [| last_ni |]))
               in
               let subsections =
                 Array.map

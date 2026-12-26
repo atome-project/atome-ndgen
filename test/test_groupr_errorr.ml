@@ -1986,6 +1986,316 @@ let test_groupr_v6_parity_physics_fixes () =
     Alcotest.(check (float 1e-12)) "GENDF MT=105 included in abs" 3.0 gn.sigma_inf.(2)
 ;;
 
+let test_errorr_v7_physics_parity () =
+  let iwt4 = Njoy_pipeline.default_iwt4_params in
+  let find_blk (t : Errorr.tape) mt mt1 =
+    List.find (fun (b : Errorr.cov_block) -> b.mt = mt && b.mt1 = mt1) t.blocks
+  in
+  (* 1. MF=35 LB=7 absolute -> relative conversion with chi_prompt + tail cancellation. *)
+  let bounds_chi = [| 1.0e7; 1.0e6; 1.0e3; 1.0 |] in
+  let ni_chi : Mf3x_cov.ni_sub =
+    { lb = 7
+    ; ls = 1
+    ; ek = [| 1.0; 1.0e3; 1.0e6; 1.0e7 |]
+    ; el = [||]
+    ; (* 3x3 upper triangle: var(1e-3)=1e-10, cov(0,1)=0, cov(0,2)=0, var(mid)=0.04,
+         cov(1,2)=0.01, var(fast)=0.01 *)
+      f_vals = [| 1.0e-10; 0.0; 0.0; 0.04; 0.01; 0.01 |]
+    }
+  in
+  let sec_chi : Mf3x_cov.cov_section =
+    { mf = 35
+    ; mt = 18
+    ; za = 92238
+    ; awr = 236.0
+    ; subsections = [| { mat1 = 0; mt1 = 18; nc = [||]; ni = [| ni_chi |] } |]
+    }
+  in
+  (* Also include a tiny tail group with chi=1e-20 to verify zero blowup. *)
+  let ctx_chi : Errorr_native.weight_context =
+    { iwt4
+    ; broadened_t0 = None
+    ; mf3 = []
+    ; nubars = []
+    ; mf5_fission = None
+    ; chi_prompt = Some [| 0.5; 0.4; 1.0e-20 |]
+    }
+  in
+  let tape_chi =
+    Errorr_native.collapse_to_errorr_tape
+      ~xs_ctx:ctx_chi
+      ~mat:9237
+      ~za:92238
+      ~awr:236.0
+      ~temp_k:293.6
+      ~energy_bounds_ev:bounds_chi
+      [ sec_chi ]
+  in
+  let b_chi = find_blk tape_chi Errorr.chi_mt Errorr.chi_mt in
+  Alcotest.(check (float 1e-10)) "MF35 rel var(0,0)" (0.01 /. 0.25) b_chi.matrix.(0);
+  Alcotest.(check (float 1e-10)) "MF35 rel cov(0,1)" (0.01 /. 0.20) b_chi.matrix.(1);
+  Alcotest.(check (float 1e-10)) "MF35 rel var(1,1)" (0.04 /. 0.16) b_chi.matrix.(4);
+  Alcotest.(check (float 1e-12)) "MF35 tail group zeroed" 0.0 b_chi.matrix.(8);
+  (* 2. MF=33 LB=0 absolute -> relative variance AND cross-group correlation across a
+     single wide ENDF bin spanning two user groups. *)
+  let mk_mf3 mt xs_pts =
+    let xs = Array.map fst xs_pts in
+    let ys = Array.map snd xs_pts in
+    { Mf3_xs.mt
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table =
+        { Endf_tab.c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { nbt = Array.length xs; law = Endf_tab.Lin_lin } |]
+        ; x = xs
+        ; y = ys
+        }
+    }
+  in
+  let bounds_2g = [| 100.0; 50.0; 10.0 |] in
+  let mf3_const2 = mk_mf3 2 [| 10.0, 4.0; 100.0, 4.0 |] in
+  let ni_lb0 : Mf3x_cov.ni_sub =
+    { lb = 0; ls = 0; ek = [| 10.0; 100.0 |]; el = [||]; f_vals = [| 0.16 |] }
+  in
+  let ni_lb1 : Mf3x_cov.ni_sub =
+    { lb = 1; ls = 0; ek = [| 10.0; 100.0 |]; el = [||]; f_vals = [| 0.09 |] }
+  in
+  let ctx_2g : Errorr_native.weight_context =
+    { iwt4
+    ; broadened_t0 = None
+    ; mf3 = [ mf3_const2 ]
+    ; nubars = []
+    ; mf5_fission = None
+    ; chi_prompt = None
+    }
+  in
+  let sec_lb0 : Mf3x_cov.cov_section =
+    { mf = 33
+    ; mt = 2
+    ; za = 11023
+    ; awr = 22.8
+    ; subsections = [| { mat1 = 0; mt1 = 2; nc = [||]; ni = [| ni_lb0 |] } |]
+    }
+  in
+  let t_lb0 =
+    Errorr_native.collapse_to_errorr_tape
+      ~xs_ctx:ctx_2g
+      ~mat:1125
+      ~za:11023
+      ~awr:22.8
+      ~temp_k:293.6
+      ~energy_bounds_ev:bounds_2g
+      [ sec_lb0 ]
+  in
+  let b_lb0 = find_blk t_lb0 2 2 in
+  (* Relative var = 0.16 / (4.0 * 4.0) = 0.01 on both diagonal and off-diagonal! *)
+  Alcotest.(check (float 1e-10)) "LB=0 rel var(0,0)" 0.01 b_lb0.matrix.(0);
+  Alcotest.(check (float 1e-10)) "LB=0 rel cov(0,1)" 0.01 b_lb0.matrix.(1);
+  Alcotest.(check (float 1e-10)) "LB=0 rel var(1,1)" 0.01 b_lb0.matrix.(3);
+  let sec_lb1 : Mf3x_cov.cov_section =
+    { mf = 33
+    ; mt = 2
+    ; za = 11023
+    ; awr = 22.8
+    ; subsections = [| { mat1 = 0; mt1 = 2; nc = [||]; ni = [| ni_lb1 |] } |]
+    }
+  in
+  let t_lb1 =
+    Errorr_native.collapse_to_errorr_tape
+      ~xs_ctx:ctx_2g
+      ~mat:1125
+      ~za:11023
+      ~awr:22.8
+      ~temp_k:293.6
+      ~energy_bounds_ev:bounds_2g
+      [ sec_lb1 ]
+  in
+  let b_lb1 = find_blk t_lb1 2 2 in
+  Alcotest.(check (float 1e-10)) "LB=1 off-diag cov(0,1)" 0.09 b_lb1.matrix.(1);
+  (* 3. Threshold reaction MT=16 straddling group 0, zero in group 1. *)
+  let bounds_thr = [| 2.0e7; 5.0e6; 1.0e5 |] in
+  let mf3_16 = mk_mf3 16 [| 1.0e7, 0.0; 2.0e7, 2.0 |] in
+  let ni_16 : Mf3x_cov.ni_sub =
+    { lb = 1; ls = 0; ek = [| 1.0e5; 2.0e7 |]; el = [||]; f_vals = [| 0.04 |] }
+  in
+  let ctx_thr : Errorr_native.weight_context =
+    { iwt4
+    ; broadened_t0 = None
+    ; mf3 = [ mf3_16 ]
+    ; nubars = []
+    ; mf5_fission = None
+    ; chi_prompt = None
+    }
+  in
+  let t_thr =
+    Errorr_native.collapse_to_errorr_tape
+      ~xs_ctx:ctx_thr
+      ~mat:9237
+      ~za:92238
+      ~awr:236.0
+      ~temp_k:293.6
+      ~energy_bounds_ev:bounds_thr
+      [ { mf = 33
+        ; mt = 16
+        ; za = 92238
+        ; awr = 236.0
+        ; subsections = [| { mat1 = 0; mt1 = 16; nc = [||]; ni = [| ni_16 |] } |]
+        }
+      ]
+  in
+  let b_16 = find_blk t_thr 16 16 in
+  Alcotest.(check (float 1e-10)) "MT=16 var(0,0) above threshold" 0.04 b_16.matrix.(0);
+  Alcotest.(check (float 1e-12)) "MT=16 var(1,1) below threshold" 0.0 b_16.matrix.(3);
+  (* 4. NC LTY=0 cross-section ratio weighting + symmetric partner + synthesized cross. *)
+  let mf3_51 = mk_mf3 51 [| 10.0, 1.0; 100.0, 1.0 |] in
+  let mf3_52 = mk_mf3 52 [| 10.0, 3.0; 100.0, 3.0 |] in
+  let mf3_4 = mk_mf3 4 [| 10.0, 4.0; 100.0, 4.0 |] in
+  let mf3_102 = mk_mf3 102 [| 10.0, 2.0; 100.0, 2.0 |] in
+  let ctx_nc : Errorr_native.weight_context =
+    { iwt4
+    ; broadened_t0 = None
+    ; mf3 = [ mf3_51; mf3_52; mf3_4; mf3_102 ]
+    ; nubars = []
+    ; mf5_fission = None
+    ; chi_prompt = None
+    }
+  in
+  let mk_const_ni v : Mf3x_cov.ni_sub =
+    { lb = 1; ls = 0; ek = [| 10.0; 100.0 |]; el = [||]; f_vals = [| v |] }
+  in
+  let t_nc =
+    Errorr_native.collapse_to_errorr_tape
+      ~xs_ctx:ctx_nc
+      ~mat:2631
+      ~za:26056
+      ~awr:55.4
+      ~temp_k:293.6
+      ~energy_bounds_ev:[| 100.0; 10.0 |]
+      [ { mf = 33
+        ; mt = 51
+        ; za = 26056
+        ; awr = 55.4
+        ; subsections =
+            [| { mat1 = 0; mt1 = 51; nc = [||]; ni = [| mk_const_ni 0.16 |] }
+             ; { mat1 = 0; mt1 = 52; nc = [||]; ni = [| mk_const_ni 0.04 |] }
+             ; { mat1 = 0; mt1 = 102; nc = [||]; ni = [| mk_const_ni 0.08 |] }
+            |]
+        }
+      ; { mf = 33
+        ; mt = 52
+        ; za = 26056
+        ; awr = 55.4
+        ; subsections =
+            [| { mat1 = 0; mt1 = 52; nc = [||]; ni = [| mk_const_ni 0.04 |] } |]
+        }
+      ; { mf = 33
+        ; mt = 102
+        ; za = 26056
+        ; awr = 55.4
+        ; subsections =
+            [| { mat1 = 0; mt1 = 102; nc = [||]; ni = [| mk_const_ni 0.09 |] } |]
+        }
+      ; { mf = 33
+        ; mt = 4
+        ; za = 26056
+        ; awr = 55.4
+        ; subsections =
+            [| { mat1 = 0
+               ; mt1 = 4
+               ; nc =
+                   [| { e1 = 10.0
+                      ; e2 = 100.0
+                      ; coeffs = [| 1.0; 1.0 |]
+                      ; mts = [| 51; 52 |]
+                      }
+                   |]
+               ; ni = [||]
+               }
+            |]
+        }
+      ]
+  in
+  (* r_51 = 1/4 = 0.25, r_52 = 3/4 = 0.75 Var(4,4) = 0.25^2*0.16 + 0.75^2*0.04 +
+     2*0.25*0.75*0.04 = 0.01 + 0.0225 + 0.015 = 0.0475 Cov(4,102) = 0.25*0.08 + 0.75*0.0 =
+     0.02 *)
+  let b44 = find_blk t_nc 4 4 in
+  let b4_102 = find_blk t_nc 4 102 in
+  Alcotest.(check (float 1e-10)) "NC weighted Var(4,4)" 0.0475 b44.matrix.(0);
+  Alcotest.(check (float 1e-10)) "NC synthesized Cov(4,102)" 0.02 b4_102.matrix.(0);
+  (* 5. Real ENDF/B-VIII.0 Pu-241 native MG with covariances: MT=16 below threshold = 0. *)
+  let endf_path =
+    let p = Test_support.find_fixture "endfb80_pu241_real.endf" in
+    if Filename.is_relative p then Filename.concat (Sys.getcwd ()) p else p
+  in
+  let cfg_mg = Filename.temp_file "atome_pu241_v7_mg_" ".json" in
+  let out_mg = Filename.temp_file "atome_pu241_v7_out_" "" in
+  Sys.remove out_mg;
+  Fun.protect
+    ~finally:(fun () ->
+      if Sys.file_exists cfg_mg then Sys.remove cfg_mg;
+      let rec rm_rf p =
+        if Sys.file_exists p
+        then
+          if Sys.is_directory p
+          then (
+            Array.iter (fun e -> rm_rf (Filename.concat p e)) (Sys.readdir p);
+            Sys.rmdir p)
+          else Sys.remove p
+      in
+      rm_rf out_mg)
+    (fun () ->
+      let oc = open_out_bin cfg_mg in
+      Fun.protect
+        ~finally:(fun () -> close_out oc)
+        (fun () ->
+          output_string
+            oc
+            (String.concat
+               ""
+               [ "{\"library_id\":\"ENDFB-VIII.0-PU241-V7-COV\",\"endf_files\":[\""
+               ; endf_path
+               ; "\"],\"temperature_grid_k\":[293.6,900.0],\"sigma0_grid_b\":[1.0e10,1.0e2]"
+               ; ",\"with_covariances\":true,\"reconr_err\":0.005,\"broadr_err\":0.005"
+               ; ",\"purr_bins\":16,\"purr_ladders\":16,\"purr_seed\":1337}"
+               ]));
+      match
+        Native_pipeline.build_native_mg_from_json
+          ~log:Atome_log.noop
+          ~cfg_path:cfg_mg
+          ~out_dir:out_mg
+      with
+      | Error e -> Alcotest.fail (Atome_error.App.to_string e)
+      | Ok _sha ->
+        (match Reader.read_bundle out_mg with
+         | Error e -> Alcotest.fail (Atome_error.Reader.to_string e)
+         | Ok b ->
+           let cov = b.covariances.(0) in
+           let g = cov.n_groups in
+           let ord = Array.length cov.reactions * g in
+           Array.iter
+             (fun v -> Alcotest.(check bool) "v7 rel_cov finite" true (Float.is_finite v))
+             cov.rel_cov;
+           let rec find_r i =
+             if i >= Array.length cov.reactions
+             then -1
+             else if cov.reactions.(i) = 16
+             then i
+             else find_r (i + 1)
+           in
+           let r16 = find_r 0 in
+           Alcotest.(check bool) "MT=16 present in Pu-241 cov" true (r16 >= 0);
+           (* Pu-241 MT=16 threshold is ~5.27 MeV; group g-1 (thermal) must be 0.0. *)
+           let th_idx = (r16 * g) + (g - 1) in
+           Alcotest.(check (float 1e-12))
+             "Pu-241 MT=16 thermal var == 0"
+             0.0
+             cov.rel_cov.((th_idx * ord) + th_idx)))
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -2025,5 +2335,6 @@ let suite =
       "groupr_v6_parity_physics_fixes"
       `Quick
       test_groupr_v6_parity_physics_fixes
+  ; Alcotest.test_case "errorr_v7_physics_parity" `Quick test_errorr_v7_physics_parity
   ]
 ;;
