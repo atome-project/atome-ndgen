@@ -49,6 +49,9 @@ let gl8_w : float iarray =
   :]
 ;;
 
+let gl2_a = 0.5 *. (1.0 -. 0.57735026918962576)
+let gl2_b = 0.5 *. (1.0 +. 0.57735026918962576)
+
 (* - weighting spectra section - *)
 
 let[@inline] [@zero_alloc] eval_iwt4_precomputed_u
@@ -94,6 +97,9 @@ let eval_iwt4 (p : Njoy_pipeline.iwt4_params) (e : float) : float =
     c_fis *. sqrt e *. exp (-.e *. inv_tc))
 ;;
 
+(** Exact [O(N)] 1D narrow-resonance slowing-down solver using a monotonic right pointer
+    and suffix trapezoid integral above [i]. Matches NJOY2016 [iwt=-4] background source
+    ([c_src = sigma0]) with implicit bottom-segment handling. *)
 let solve_slowing_down_flux
   ~(awr : float)
   ~(sigma0_b : float)
@@ -122,50 +128,114 @@ let solve_slowing_down_flux
     let inv_tc_u = F.of_float inv_tc in
     let c_fis_u = F.of_float c_fis in
     let phi = Array.make n 0.0 in
+    let f_arr = Array.make n 0.0 in
     for i = 0 to n - 1 do
-      phi.(i)
-      <- F.to_float
-           (eval_iwt4_precomputed_u
-              ~eb:eb_u
-              ~inv_tb:inv_tb_u
-              ~c_th:c_th_u
-              ~ec:ec_u
-              ~inv_tc:inv_tc_u
-              ~c_fis:c_fis_u
-              (F.of_float energies_ev.(i)))
+      let e = energies_ev.(i) in
+      let w =
+        F.to_float
+          (eval_iwt4_precomputed_u
+             ~eb:eb_u
+             ~inv_tb:inv_tb_u
+             ~c_th:c_th_u
+             ~ec:ec_u
+             ~inv_tc:inv_tc_u
+             ~c_fis:c_fis_u
+             (F.of_float e))
+      in
+      phi.(i) <- w;
+      if e > 0.0 then f_arr.(i) <- sigma_el_b.(i) *. w /. e
     done;
     let a = Float.max 1.0 awr in
-    let alpha = (a -. 1.0) /. (a +. 1.0) *. ((a -. 1.0) /. (a +. 1.0)) in
-    let alpha_clamped = Float.max 1e-12 alpha in
-    let one_m_alpha = Float.max 1e-12 (1.0 -. alpha) in
+    let r = (a -. 1.0) /. (a +. 1.0) in
+    let alpha_clamped = Float.max 1e-12 (r *. r) in
+    let one_m_alpha = Float.max 1e-12 (1.0 -. (r *. r)) in
     let sig_eff = Float.max 0.0 sigma0_b in
-    let c_src = sig_eff +. sigpot_b in
-    (* Narrow-resonance downward sweep from highest energy below fehi_ev *)
-    for i = n - 1 downto 0 do
+    let c_src = sig_eff in
+    (* Locate highest knot <= fehi_ev and upper source cutoff knot >= fehi_ev / alpha. *)
+    let mutable i_top = -1 in
+    for i = 0 to n - 1 do
+      if energies_ev.(i) <= fehi_ev then i_top <- i
+    done;
+    let e_hi_cut = fehi_ev /. alpha_clamped in
+    let mutable i_hi_src = n - 1 in
+    let mutable found_hi = false in
+    for i = 0 to n - 1 do
+      if (not found_hi) && energies_ev.(i) >= e_hi_cut
+      then (
+        i_hi_src <- i;
+        found_hi <- true)
+    done;
+    let suf = Array.make n 0.0 in
+    for k = i_hi_src - 1 downto max 0 (i_top + 1) do
+      let de = energies_ev.(k + 1) -. energies_ev.(k) in
+      if de > 0.0
+      then suf.(k) <- suf.(k + 1) +. (0.5 *. (f_arr.(k) +. f_arr.(k + 1)) *. de)
+      else suf.(k) <- suf.(k + 1)
+    done;
+    let mutable r_idx = i_hi_src in
+    for i = i_top downto 0 do
       let e = energies_ev.(i) in
-      if e <= fehi_ev && e > 0.0
+      if e > 0.0
       then (
         let w_e = phi.(i) in
         let e_max_src = e /. alpha_clamped in
-        let mutable src_int = #0.0 in
-        let mutable j = i in
-        while j < n - 1 && energies_ev.(j) < e_max_src do
-          let e0 = energies_ev.(j) in
-          let e1 = energies_ev.(j + 1) in
-          let e_hi = if e1 < e_max_src then e1 else e_max_src in
-          let de = e_hi -. e0 in
-          if de > 0.0
-          then (
-            let f0 = sigma_el_b.(j) *. phi.(j) /. e0 in
-            let f1 = sigma_el_b.(j + 1) *. phi.(j + 1) /. e1 in
-            src_int <- F.add src_int (F.of_float (0.5 *. (f0 +. f1) *. de)));
-          j <- j + 1
+        while r_idx > i + 1 && energies_ev.(r_idx) > e_max_src do
+          r_idx <- r_idx - 1
         done;
-        let denom = Float.max 1e-12 (sigma_tot_b.(i) +. sig_eff) in
-        let nr =
-          ((c_src *. w_e) +. (F.to_float src_int /. (one_m_alpha *. e))) /. denom
+        let mid_int =
+          if i + 1 <= i_hi_src && r_idx > i + 1 then suf.(i + 1) -. suf.(r_idx) else 0.0
         in
-        if Float.is_finite nr && nr > 0.0 then phi.(i) <- nr)
+        let top_int =
+          if r_idx < n - 1 && r_idx >= i + 1 && e_max_src > energies_ev.(r_idx)
+          then (
+            let er0 = energies_ev.(r_idx) in
+            let er1 = energies_ev.(r_idx + 1) in
+            let e_hi = if er1 < e_max_src then er1 else e_max_src in
+            let de = e_hi -. er0 in
+            if de > 0.0 && er1 > er0
+            then (
+              let t = de /. (er1 -. er0) in
+              let f_top = f_arr.(r_idx) +. (t *. (f_arr.(r_idx + 1) -. f_arr.(r_idx))) in
+              0.5 *. (f_arr.(r_idx) +. f_top) *. de)
+            else 0.0)
+          else 0.0
+        in
+        let tail_int =
+          if e_max_src > energies_ev.(n - 1) && energies_ev.(n - 1) > 0.0
+          then (
+            let e_last = energies_ev.(n - 1) in
+            sigpot_b *. phi.(n - 1) *. e_last *. ((1.0 /. e_last) -. (1.0 /. e_max_src)))
+          else 0.0
+        in
+        let mutable bot_explicit = 0.0 in
+        let mutable lhs_extra = 0.0 in
+        if i < n - 1 && e_max_src > e
+        then (
+          let e1 = energies_ev.(i + 1) in
+          let e_b = if e1 < e_max_src then e1 else e_max_src in
+          let de_b = e_b -. e in
+          if de_b > 0.0 && e1 > e
+          then (
+            let t = de_b /. (e1 -. e) in
+            bot_explicit <- 0.5 *. t *. de_b *. f_arr.(i + 1);
+            lhs_extra
+            <- 0.5 *. (2.0 -. t) *. de_b *. (sigma_el_b.(i) /. e) /. (one_m_alpha *. e)));
+        let base_den = sigma_tot_b.(i) +. sig_eff in
+        let denom_eff =
+          Float.max (0.1 *. Float.max 1e-12 base_den) (base_den -. lhs_extra)
+        in
+        let src_tot = mid_int +. top_int +. tail_int +. bot_explicit in
+        let nr = ((c_src *. w_e) +. (src_tot /. (one_m_alpha *. e))) /. denom_eff in
+        if Float.is_finite nr && nr > 0.0
+        then (
+          phi.(i) <- nr;
+          f_arr.(i) <- sigma_el_b.(i) *. nr /. e));
+      if i < n - 1
+      then (
+        let de = energies_ev.(i + 1) -. e in
+        if de > 0.0
+        then suf.(i) <- suf.(i + 1) +. (0.5 *. (f_arr.(i) +. f_arr.(i + 1)) *. de)
+        else suf.(i) <- suf.(i + 1))
     done;
     phi)
 ;;
@@ -182,7 +252,6 @@ let csr_of_dense_slice ~keep_diag ~g ~off (dense : float array) : Gendf.csr_scat
       then nnz <- nnz + 1
     done
   done;
-  (* Build properly ordered ascending (dst, src) CSR *)
   let idx_arr = Array.make nnz 0 in
   let val_arr = Array.make nnz 0.0 in
   let mutable pos = 0 in
@@ -218,6 +287,43 @@ let[@inline] [@zero_alloc] find_group_idx (bounds_ev : float array) (e : float) 
     lo)
 ;;
 
+let[@inline] eval_mf3_fast (sec : Mf3_xs.mf3_section) (e : float) : float =
+  let x = sec.table.Endf_tab.x in
+  let n = Array.length x in
+  if n = 0
+  then 0.0
+  else (
+    let lo = x.(0) in
+    let hi = x.(n - 1) in
+    let es =
+      if e < lo
+      then if lo -. e <= 1e-12 *. Float.max 1.0 (abs_float lo) then lo else -1.0
+      else if e > hi
+      then if e -. hi <= 1e-12 *. Float.max 1.0 (abs_float hi) then hi else -1.0
+      else e
+    in
+    if es < 0.0
+    then 0.0
+    else (
+      let #(ok, v) = Endf_tab.eval_tab1_fast_u sec.table (F.of_float es) in
+      if ok
+      then Float.max 0.0 (F.to_float v)
+      else (
+        match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
+        | Ok v -> Float.max 0.0 v
+        | Error _ -> 0.0)))
+;;
+
+let[@inline] find_first_gt (arr : float array) (n : int) (x : float) : int =
+  let mutable lo = 0 in
+  let mutable hi = n in
+  while lo < hi do
+    let mid = (lo + hi) lsr 1 in
+    if arr.(mid) <= x then lo <- mid + 1 else hi <- mid
+  done;
+  lo
+;;
+
 let elastic_transfer_csr
   ~(awr : float)
   ~(max_l : int)
@@ -228,6 +334,9 @@ let elastic_transfer_csr
   ?(mf6_sections : Mf6_correlated.mf6_section list = [])
   ?(sigma_other : Reconr.pointwise_xs option)
   ?(mf3 : Mf3_xs.mf3_section list = [])
+  ?(iwt4 : Njoy_pipeline.iwt4_params = Njoy_pipeline.default_iwt4_params)
+  ?(mf4 : Mf4_angle.mf4_section list = [])
+  ?(mf5 : Mf5_energy.mf5_section list = [])
   ()
   : Gendf.csr_scatter array
   =
@@ -237,15 +346,71 @@ let elastic_transfer_csr
   let dense = Array.make (n_l * g2) 0.0 in
   let a = Float.max 1.0 awr in
   let ap1_sq = (a +. 1.0) *. (a +. 1.0) in
+  let iw_eb = Units.to_float iwt4.eb_ev in
+  let iw_inv_tb = 1.0 /. Units.to_float iwt4.tb_ev in
+  let iw_ec = Units.to_float iwt4.ec_ev in
+  let iw_inv_tc = 1.0 /. Units.to_float iwt4.tc_ev in
+  let iw_c_th = 1.0 /. iw_eb /. (iw_eb *. exp (-.iw_eb *. iw_inv_tb)) in
+  let iw_c_fis = 1.0 /. iw_ec /. (sqrt iw_ec *. exp (-.iw_ec *. iw_inv_tc)) in
+  let iw_eb_u = F.of_float iw_eb in
+  let iw_inv_tb_u = F.of_float iw_inv_tb in
+  let iw_c_th_u = F.of_float iw_c_th in
+  let iw_ec_u = F.of_float iw_ec in
+  let iw_inv_tc_u = F.of_float iw_inv_tc in
+  let iw_c_fis_u = F.of_float iw_c_fis in
+  let eval_phi e =
+    F.to_float
+      (eval_iwt4_precomputed_u
+         ~eb:iw_eb_u
+         ~inv_tb:iw_inv_tb_u
+         ~c_th:iw_c_th_u
+         ~ec:iw_ec_u
+         ~inv_tc:iw_inv_tc_u
+         ~c_fis:iw_c_fis_u
+         (F.of_float e))
+  in
   let cont_mf6 =
     List.filter_map
       (fun (s : Mf6_correlated.mf6_section) ->
-        if s.mt = 4 || s.mt = 16 || s.mt = 17
+        if s.mt = 4 || s.mt = 16 || s.mt = 17 || (s.mt >= 51 && s.mt <= 91)
         then (
           let own_mf3 = List.find_opt (fun (m : Mf3_xs.mf3_section) -> m.mt = s.mt) mf3 in
           Some (s, own_mf3))
         else None)
       mf6_sections
+  in
+  let mf6_mts = List.map (fun ((s6 : Mf6_correlated.mf6_section), _) -> s6.mt) cont_mf6 in
+  let has_mf6 mt = List.mem mt mf6_mts in
+  let has_any_51_91_mf3 =
+    List.exists (fun (m : Mf3_xs.mf3_section) -> m.mt >= 51 && m.mt <= 91) mf3
+  in
+  let discrete_inel =
+    List.filter_map
+      (fun (m : Mf3_xs.mf3_section) ->
+        if m.mt >= 51 && m.mt <= 90 && (not (has_mf6 m.mt)) && not (has_mf6 4)
+        then (
+          let m4 = List.find_opt (fun (s : Mf4_angle.mf4_section) -> s.mt = m.mt) mf4 in
+          Some (m, Units.to_float m.qi_ev, m4))
+        else None)
+      mf3
+  in
+  let cont_mf5 =
+    List.filter_map
+      (fun (s5 : Mf5_energy.mf5_section) ->
+        let take =
+          (s5.mt = 91 || s5.mt = 16 || s5.mt = 17 || (s5.mt = 4 && not has_any_51_91_mf3))
+          && (not (has_mf6 s5.mt))
+          && not (s5.mt = 91 && has_mf6 4)
+        in
+        if not take
+        then None
+        else (
+          match List.find_opt (fun (m : Mf3_xs.mf3_section) -> m.mt = s5.mt) mf3 with
+          | None -> None
+          | Some m ->
+            let mult = if s5.mt = 16 then 2.0 else if s5.mt = 17 then 3.0 else 1.0 in
+            Some (s5, m, mult)))
+      mf5
   in
   (* Precompute energy-independent elastic kinematics and Legendre moments for all 8
      Gauss-Legendre CM cosine nodes once per nuclide. *)
@@ -265,8 +430,96 @@ let elastic_transfer_csr
       pl_tbl.(base + l) <- F.to_float (Mf4_angle.legendre_p_u l mu_lab_u)
     done
   done;
-  (* Reuse one flat [n_l * g] scratch buffer across all source groups. *)
+  let el_es = sigma_el.energies_ev in
+  let el_ss = sigma_el.sigma_b in
+  let n_el = Array.length el_es in
   let num_dense = Array.make (n_l * g) 0.0 in
+  let add_elastic_pt ~src ~e ~w_e ~phi_e ~sig_e ~denom_ref =
+    denom_ref.(0) <- denom_ref.(0) +. (w_e *. phi_e);
+    if sig_e > 0.0
+    then
+      for im = 0 to n_mu - 1 do
+        let mu_cm = Iarray.get gl8_x im in
+        let w_mu = Iarray.get gl8_w im in
+        let p_mu =
+          match mf4_el with
+          | None -> 0.5
+          | Some s -> Mf4_angle.eval_pdf s ~e_ev:e ~mu:mu_cm
+        in
+        let e_out = e *. kin_num.(im) /. ap1_sq in
+        let d_idx = find_group_idx bounds_ev e_out in
+        let dst =
+          if d_idx >= 0
+          then if d_idx >= src then d_idx else src
+          else if e_out > bounds_ev.(0)
+          then src
+          else g - 1
+        in
+        let contrib = w_e *. phi_e *. sig_e *. w_mu *. p_mu in
+        let pl_off = im * n_l in
+        for l = 0 to n_l - 1 do
+          let idx = (l * g) + dst in
+          num_dense.(idx) <- num_dense.(idx) +. (contrib *. pl_tbl.(pl_off + l))
+        done
+      done
+  in
+  let integrate_el_seg ~src ~a_e ~b_e ~sig_at ~denom_ref =
+    if b_e > a_e
+    then (
+      let n_sub =
+        if a_e > 0.0 && b_e -. a_e > 0.1 *. a_e
+        then min 8 (max 1 (int_of_float (ceil (log (b_e /. a_e) /. 0.1))))
+        else 1
+      in
+      if n_sub = 1
+      then (
+        let du = b_e -. a_e in
+        let w = 0.5 *. du in
+        let e1 = a_e +. (gl2_a *. du) in
+        let e2 = a_e +. (gl2_b *. du) in
+        add_elastic_pt
+          ~src
+          ~e:e1
+          ~w_e:w
+          ~phi_e:(eval_phi e1)
+          ~sig_e:(sig_at e1)
+          ~denom_ref;
+        add_elastic_pt
+          ~src
+          ~e:e2
+          ~w_e:w
+          ~phi_e:(eval_phi e2)
+          ~sig_e:(sig_at e2)
+          ~denom_ref)
+      else (
+        let ratio = (b_e /. a_e) ** (1.0 /. float_of_int n_sub) in
+        let mutable u0 = a_e in
+        for s = 0 to n_sub - 1 do
+          let u1 = if s = n_sub - 1 then b_e else u0 *. ratio in
+          let du = u1 -. u0 in
+          if du > 0.0
+          then (
+            let w = 0.5 *. du in
+            let e1 = u0 +. (gl2_a *. du) in
+            let e2 = u0 +. (gl2_b *. du) in
+            add_elastic_pt
+              ~src
+              ~e:e1
+              ~w_e:w
+              ~phi_e:(eval_phi e1)
+              ~sig_e:(sig_at e1)
+              ~denom_ref;
+            add_elastic_pt
+              ~src
+              ~e:e2
+              ~w_e:w
+              ~phi_e:(eval_phi e2)
+              ~sig_e:(sig_at e2)
+              ~denom_ref);
+          u0 <- u1
+        done))
+  in
+  let denom_ref = [| 0.0 |] in
   for src = 0 to g - 1 do
     let e_hi = bounds_ev.(src) in
     let e_lo = bounds_ev.(src + 1) in
@@ -274,101 +527,162 @@ let elastic_transfer_csr
     if e_hi > e_lo && fl > 0.0
     then (
       let de = e_hi -. e_lo in
-      let mutable denom_w = #0.0 in
+      denom_ref.(0) <- 0.0;
       Array.fill num_dense 0 (n_l * g) 0.0;
-      for ie = 0 to n_mu - 1 do
-        let e = 0.5 *. (e_hi +. e_lo +. (de *. Iarray.get gl8_x ie)) in
-        let eu = F.of_float e in
-        let w_e = 0.5 *. de *. Iarray.get gl8_w ie in
-        let sig_e = F.to_float (Reconr.eval_linear_u sigma_el eu) in
-        let phi_e = fl /. e in
-        denom_w <- F.add denom_w (F.of_float (w_e *. phi_e));
-        if sig_e > 0.0
-        then
-          for im = 0 to n_mu - 1 do
-            let mu_cm = Iarray.get gl8_x im in
-            let w_mu = Iarray.get gl8_w im in
-            let p_mu =
-              match mf4_el with
-              | None -> 0.5
-              | Some s -> Mf4_angle.eval_pdf s ~e_ev:e ~mu:mu_cm
-            in
-            let e_out = e *. kin_num.(im) /. ap1_sq in
-            let d_idx = find_group_idx bounds_ev e_out in
-            let dst =
-              if d_idx >= 0
-              then if d_idx >= src then d_idx else src
-              else if e_out > bounds_ev.(0)
-              then src
-              else g - 1
-            in
-            let contrib = w_e *. phi_e *. sig_e *. w_mu *. p_mu in
-            let pl_off = im * n_l in
-            for l = 0 to n_l - 1 do
-              let idx = (l * g) + dst in
-              num_dense.(idx) <- num_dense.(idx) +. (contrib *. pl_tbl.(pl_off + l))
-            done
-          done;
-        match sigma_other, cont_mf6 with
-        | _, [] -> ()
-        | Some sig_oth_tbl, _ ->
+      (* 1. Pointwise-integrated elastic (MT=2) transfer *)
+      if n_el = 0
+      then ()
+      else if n_el = 1
+      then
+        integrate_el_seg ~src ~a_e:e_lo ~b_e:e_hi ~sig_at:(fun _ -> el_ss.(0)) ~denom_ref
+      else (
+        if e_lo < el_es.(0)
+        then (
+          let b_e = Float.min e_hi el_es.(0) in
+          integrate_el_seg ~src ~a_e:e_lo ~b_e ~sig_at:(fun _ -> el_ss.(0)) ~denom_ref);
+        let k_start = max 0 (find_first_gt el_es n_el e_lo - 1) in
+        let mutable k = k_start in
+        while k < n_el - 1 && el_es.(k) < e_hi do
+          let ek0 = el_es.(k) in
+          let ek1 = el_es.(k + 1) in
+          let a_e = Float.max e_lo ek0 in
+          let b_e = Float.min e_hi ek1 in
+          if b_e > a_e && ek1 > ek0
+          then (
+            let s0 = el_ss.(k) in
+            let slope = (el_ss.(k + 1) -. s0) /. (ek1 -. ek0) in
+            integrate_el_seg
+              ~src
+              ~a_e
+              ~b_e
+              ~sig_at:(fun e -> s0 +. (slope *. (e -. ek0)))
+              ~denom_ref);
+          k <- k + 1
+        done;
+        if e_hi > el_es.(n_el - 1)
+        then (
+          let a_e = Float.max e_lo el_es.(n_el - 1) in
+          integrate_el_seg
+            ~src
+            ~a_e
+            ~b_e:e_hi
+            ~sig_at:(fun _ -> el_ss.(n_el - 1))
+            ~denom_ref));
+      (* 2. Non-elastic transfer (MF=6 continuum, MF=3/4 discrete inelastic, MF=5
+         continuum) *)
+      if cont_mf6 <> [] || discrete_inel <> [] || cont_mf5 <> []
+      then
+        for ie = 0 to n_mu - 1 do
+          let e = 0.5 *. (e_hi +. e_lo +. (de *. Iarray.get gl8_x ie)) in
+          let w_e = 0.5 *. de *. Iarray.get gl8_w ie in
+          let phi_e = eval_phi e in
+          let w_phi = w_e *. phi_e in
+          (match sigma_other, cont_mf6 with
+           | _, [] -> ()
+           | Some sig_oth_tbl, _ ->
+             List.iter
+               (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
+                 let sig_mt =
+                   match own_mf3 with
+                   | Some sec -> eval_mf3_fast sec e
+                   | None -> if mf3 = [] then Reconr.eval_linear sig_oth_tbl e else 0.0
+                 in
+                 if sig_mt > 0.0
+                 then (
+                   let tm =
+                     Mf6_correlated.transfer_moments s6 ~e_in_ev:e ~bounds_ev ~max_l
+                   in
+                   let n_tm_l = min n_l (Array.length tm) in
+                   for l = 0 to n_tm_l - 1 do
+                     let n_dst = min g (Array.length tm.(l)) in
+                     let l_off = l * g in
+                     for dst = 0 to n_dst - 1 do
+                       let idx = l_off + dst in
+                       num_dense.(idx)
+                       <- num_dense.(idx) +. (w_phi *. sig_mt *. tm.(l).(dst))
+                     done
+                   done))
+               cont_mf6
+           | None, _ ->
+             if mf3 <> []
+             then
+               List.iter
+                 (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
+                   match own_mf3 with
+                   | None -> ()
+                   | Some sec ->
+                     let sig_mt = eval_mf3_fast sec e in
+                     if sig_mt > 0.0
+                     then (
+                       let tm =
+                         Mf6_correlated.transfer_moments s6 ~e_in_ev:e ~bounds_ev ~max_l
+                       in
+                       let n_tm_l = min n_l (Array.length tm) in
+                       for l = 0 to n_tm_l - 1 do
+                         let n_dst = min g (Array.length tm.(l)) in
+                         let l_off = l * g in
+                         for dst = 0 to n_dst - 1 do
+                           let idx = l_off + dst in
+                           num_dense.(idx)
+                           <- num_dense.(idx) +. (w_phi *. sig_mt *. tm.(l).(dst))
+                         done
+                       done))
+                 cont_mf6);
           List.iter
-            (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
-              let sig_mt =
-                match own_mf3 with
-                | Some sec ->
-                  (match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
-                   | Ok v -> Float.max 0.0 v
-                   | Error _ -> 0.0)
-                | None -> if mf3 = [] then Reconr.eval_linear sig_oth_tbl e else 0.0
-              in
+            (fun (m3, qi, m4_opt) ->
+              let e_th = if qi < 0.0 then -.qi *. (a +. 1.0) /. a else 0.0 in
+              if e > e_th
+              then (
+                let sig_mt = eval_mf3_fast m3 e in
+                if sig_mt > 0.0
+                then (
+                  let gam2 = 1.0 +. ((a +. 1.0) *. qi /. (a *. e)) in
+                  if gam2 > 0.0
+                  then (
+                    let gam = sqrt gam2 in
+                    let ag = a *. gam in
+                    let ag2 = ag *. ag in
+                    for im = 0 to n_mu - 1 do
+                      let mu_cm = Iarray.get gl8_x im in
+                      let w_mu = Iarray.get gl8_w im in
+                      let p_mu =
+                        match m4_opt with
+                        | None -> 0.5
+                        | Some s -> Mf4_angle.eval_pdf s ~e_ev:e ~mu:mu_cm
+                      in
+                      let kin = 1.0 +. ag2 +. (2.0 *. ag *. mu_cm) in
+                      let e_out = e *. kin /. ap1_sq in
+                      let d_idx = find_group_idx bounds_ev e_out in
+                      let dst =
+                        if d_idx >= 0
+                        then if d_idx >= src then d_idx else src
+                        else if e_out > bounds_ev.(0)
+                        then src
+                        else g - 1
+                      in
+                      let contrib = w_phi *. sig_mt *. w_mu *. p_mu in
+                      let mu_lab = (1.0 +. (ag *. mu_cm)) /. sqrt (Float.max 1e-30 kin) in
+                      let mu_lab_u = F.of_float mu_lab in
+                      for l = 0 to n_l - 1 do
+                        let pl = F.to_float (Mf4_angle.legendre_p_u l mu_lab_u) in
+                        let idx = (l * g) + dst in
+                        num_dense.(idx) <- num_dense.(idx) +. (contrib *. pl)
+                      done
+                    done))))
+            discrete_inel;
+          List.iter
+            (fun (s5, m3, mult) ->
+              let sig_mt = eval_mf3_fast m3 e in
               if sig_mt > 0.0
               then (
-                let tm =
-                  Mf6_correlated.transfer_moments s6 ~e_in_ev:e ~bounds_ev ~max_l
-                in
-                let n_tm_l = min n_l (Array.length tm) in
-                for l = 0 to n_tm_l - 1 do
-                  let n_dst = min g (Array.length tm.(l)) in
-                  let l_off = l * g in
-                  for dst = 0 to n_dst - 1 do
-                    let idx = l_off + dst in
-                    num_dense.(idx)
-                    <- num_dense.(idx) +. (w_e *. phi_e *. sig_mt *. tm.(l).(dst))
-                  done
+                let sp = Mf5_energy.group_spectrum s5 ~e_in_ev:e bounds_ev in
+                let scale = w_phi *. sig_mt *. mult in
+                for dst = 0 to min g (Array.length sp) - 1 do
+                  num_dense.(dst) <- num_dense.(dst) +. (scale *. sp.(dst))
                 done))
-            cont_mf6
-        | None, _ ->
-          if mf3 <> []
-          then
-            List.iter
-              (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
-                match own_mf3 with
-                | None -> ()
-                | Some sec ->
-                  let sig_mt =
-                    match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
-                    | Ok v -> Float.max 0.0 v
-                    | Error _ -> 0.0
-                  in
-                  if sig_mt > 0.0
-                  then (
-                    let tm =
-                      Mf6_correlated.transfer_moments s6 ~e_in_ev:e ~bounds_ev ~max_l
-                    in
-                    let n_tm_l = min n_l (Array.length tm) in
-                    for l = 0 to n_tm_l - 1 do
-                      let n_dst = min g (Array.length tm.(l)) in
-                      let l_off = l * g in
-                      for dst = 0 to n_dst - 1 do
-                        let idx = l_off + dst in
-                        num_dense.(idx)
-                        <- num_dense.(idx) +. (w_e *. phi_e *. sig_mt *. tm.(l).(dst))
-                      done
-                    done))
-              cont_mf6
-      done;
-      let denom_wf = F.to_float denom_w in
+            cont_mf5
+        done;
+      let denom_wf = denom_ref.(0) in
       if denom_wf > 0.0
       then
         for l = 0 to n_l - 1 do
@@ -401,21 +715,21 @@ let validate_bounds bounds =
     loop 0)
 ;;
 
-let[@inline] [@zero_alloc] find_prob_table_idx
+let[@inline] [@zero_alloc] find_prob_table_bracket
   (tables : Njoy_pipeline.prob_table array)
   (e : float)
-  : int
+  : #(int * int * float#)
   =
   let n = Array.length tables in
   if n = 0
-  then -1
+  then #(-1, -1, #0.0)
   else (
     let e_first = Units.to_float tables.(0).energy_ev in
     let e_last = Units.to_float tables.(n - 1).energy_ev in
     if e < e_first || e > e_last
-    then -1
+    then #(-1, -1, #0.0)
     else if n = 1
-    then 0
+    then #(0, 0, #0.0)
     else (
       let mutable lo = 0 in
       let mutable hi = n - 1 in
@@ -423,15 +737,121 @@ let[@inline] [@zero_alloc] find_prob_table_idx
         let mid = (lo + hi) lsr 1 in
         if Units.to_float tables.(mid).energy_ev <= e then lo <- mid else hi <- mid
       done;
-      let d_lo = abs_float (e -. Units.to_float tables.(lo).energy_ev) in
-      let d_hi = abs_float (Units.to_float tables.(hi).energy_ev -. e) in
-      if d_hi < d_lo then hi else lo))
+      let el = Units.to_float tables.(lo).energy_ev in
+      let eh = Units.to_float tables.(hi).energy_ev in
+      let t = if eh > el then (e -. el) /. (eh -. el) else 0.0 in
+      #(lo, hi, F.of_float t)))
+;;
+
+let eval_urr_shielded
+  ~(urr_tables : Njoy_pipeline.prob_table array)
+  ~(urr_el_inf : float array)
+  ~(urr_fs_inf : float array)
+  ~(urr_cp_inf : float array)
+  ~(lssf : int)
+  ~(s0 : float)
+  ~(s0_u : float#)
+  ~(e : float)
+  ~(el_mf3 : float)
+  ~(cp_mf3 : float)
+  ~(fs_mf3 : float)
+  ~(ot_mf3 : float)
+  : #(float# * float# * float# * float# * float# * bool)
+  =
+  let #(lo, hi, t_u) = find_prob_table_bracket urr_tables e in
+  if lo < 0
+  then
+    #( F.of_float (el_mf3 +. cp_mf3 +. fs_mf3 +. ot_mf3)
+     , F.of_float el_mf3
+     , F.of_float cp_mf3
+     , F.of_float fs_mf3
+     , F.of_float ot_mf3
+     , false )
+  else if lssf = 1 && s0 >= 1e9
+  then
+    #( F.of_float (el_mf3 +. cp_mf3 +. fs_mf3 +. ot_mf3)
+     , F.of_float el_mf3
+     , F.of_float cp_mf3
+     , F.of_float fs_mf3
+     , F.of_float ot_mf3
+     , true )
+  else (
+    let t = F.to_float t_u in
+    let om = 1.0 -. t in
+    let #(_t0, el0_u, fs0_u, cp0_u) =
+      Purr.bondarenko_shielded_u urr_tables.(lo) ~sigma0_b:s0_u
+    in
+    let el_u, fs_u, cp_u, el_i, fs_i, cp_i =
+      if lo = hi
+      then
+        ( F.to_float el0_u
+        , F.to_float fs0_u
+        , F.to_float cp0_u
+        , urr_el_inf.(lo)
+        , urr_fs_inf.(lo)
+        , urr_cp_inf.(lo) )
+      else (
+        let #(_t1, el1_u, fs1_u, cp1_u) =
+          Purr.bondarenko_shielded_u urr_tables.(hi) ~sigma0_b:s0_u
+        in
+        ( (om *. F.to_float el0_u) +. (t *. F.to_float el1_u)
+        , (om *. F.to_float fs0_u) +. (t *. F.to_float fs1_u)
+        , (om *. F.to_float cp0_u) +. (t *. F.to_float cp1_u)
+        , (om *. urr_el_inf.(lo)) +. (t *. urr_el_inf.(hi))
+        , (om *. urr_fs_inf.(lo)) +. (t *. urr_fs_inf.(hi))
+        , (om *. urr_cp_inf.(lo)) +. (t *. urr_cp_inf.(hi)) ))
+    in
+    if lssf = 1
+    then (
+      let ratio u_v inf_v =
+        if inf_v > 0.0 then Float.max 1e-6 (Float.min 1.0 (u_v /. inf_v)) else 1.0
+      in
+      let sel = el_mf3 *. ratio el_u el_i in
+      let scp = cp_mf3 *. ratio cp_u cp_i in
+      let sfs = fs_mf3 *. ratio fs_u fs_i in
+      #( F.of_float (sel +. scp +. sfs +. ot_mf3)
+       , F.of_float sel
+       , F.of_float scp
+       , F.of_float sfs
+       , F.of_float ot_mf3
+       , true ))
+    else (
+      let sel = el_u +. el_mf3 in
+      let scp = cp_u +. cp_mf3 in
+      let sfs = fs_u +. fs_mf3 in
+      #( F.of_float (sel +. scp +. sfs +. ot_mf3)
+       , F.of_float sel
+       , F.of_float scp
+       , F.of_float sfs
+       , F.of_float ot_mf3
+       , true )))
+;;
+
+let eval_nubar_clamped (nb : Mf1_nubar.nubar_section) e =
+  match nb.data with
+  | Mf1_nubar.Tabulated tab ->
+    let n = Array.length tab.Endf_tab.x in
+    if n = 0
+    then 0.0
+    else if e <= tab.x.(0)
+    then Float.max 0.0 tab.y.(0)
+    else if e >= tab.x.(n - 1)
+    then Float.max 0.0 tab.y.(n - 1)
+    else (
+      match Mf1_nubar.eval_nubar nb e with
+      | Ok v -> Float.max 0.0 v
+      | Error _ -> 0.0)
+  | Mf1_nubar.Polynomial _ ->
+    (match Mf1_nubar.eval_nubar nb e with
+     | Ok v -> Float.max 0.0 v
+     | Error _ -> 0.0)
 ;;
 
 let collapse_temp_block
   ?(allow_upscatter = false)
   ?(thermal_csr : Gendf.csr_scatter array option)
   ?(mf3 : Mf3_xs.mf3_section list = [])
+  ?(urr_lssf = 0)
   ~(cfg : Njoy_pipeline.groupr_config)
   (ni : nuclide_inputs)
   (ti : temp_inputs)
@@ -448,6 +868,7 @@ let collapse_temp_block
   then Error (E.Invalid_weight_params "sigma0_b must be non-empty")
   else (
     let n_s0 = Array.length cfg.sigma0_b in
+    let iz_inf = Gendf.index_of_max_sigma0 cfg.sigma0_b in
     let iwt4 =
       match cfg.weight_mode with
       | Njoy_pipeline.Iwt4_analytic p -> p
@@ -470,6 +891,7 @@ let collapse_temp_block
     let flux_by_mt = Hashtbl.create 8 in
     let mk_arr () = Array.make (n_s0 * g) 0.0 in
     let tot_a = mk_arr () in
+    let tot_p1_a = mk_arr () in
     let el_a = mk_arr () in
     let cap_a = mk_arr () in
     let fis_a = mk_arr () in
@@ -495,13 +917,39 @@ let collapse_temp_block
     let eval_mf3_opt opt e =
       match opt with
       | None -> 0.0
-      | Some sec ->
-        (match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
-         | Ok v -> Float.max 0.0 v
-         | Error _ -> 0.0)
+      | Some sec -> eval_mf3_fast sec e
     in
+    let n_urr = Array.length ti.urr_tables in
+    let urr_el_inf = Array.make n_urr 0.0 in
+    let urr_fs_inf = Array.make n_urr 0.0 in
+    let urr_cp_inf = Array.make n_urr 0.0 in
+    let s0_inf_u = F.of_float 1.0e10 in
+    for ui = 0 to n_urr - 1 do
+      let #(_, el_i, fs_i, cp_i) =
+        Purr.bondarenko_shielded_u ti.urr_tables.(ui) ~sigma0_b:s0_inf_u
+      in
+      urr_el_inf.(ui) <- F.to_float el_i;
+      urr_fs_inf.(ui) <- F.to_float fs_i;
+      urr_cp_inf.(ui) <- F.to_float cp_i
+    done;
+    let nubars_arr = Array.of_list ni.nubars in
+    let n_nb = Array.length nubars_arr in
+    let nb_vals = Array.init n_nb (fun _ -> Array.make g 0.0) in
+    let e_fis_cen =
+      Array.init g (fun grp -> sqrt (bounds_f.(grp) *. bounds_f.(grp + 1)))
+    in
+    let xs_es = ti.xs.total.grid.energies_ev in
+    let xs_el = ti.xs.elastic.sigma_b in
+    let xs_cp = ti.xs.capture.sigma_b in
+    let xs_fs = ti.xs.fission.sigma_b in
+    let xs_ot = ti.xs.other.sigma_b in
+    let n_xs = Array.length xs_es in
+    (* Reusable 16-slot accumulator buffer: 0:w, 1:w1, 2:t, 3:t1, 4:el, 5:cap, 6:fis,
+       7:oth, 8:n2n, 9:n3n, 10:np, 11:na, 12:inel, 13:iv, 14:nu_den, 15:e_fis_num. *)
+    let acc_buf = Array.make 16 0.0 in
     for iz = 0 to n_s0 - 1 do
       let s0 = Units.to_float cfg.sigma0_b.(iz) in
+      let s0_u = F.of_float s0 in
       let sd_opt =
         match cfg.weight_mode with
         | Njoy_pipeline.Iwt4_analytic _ -> None
@@ -514,32 +962,20 @@ let collapse_temp_block
               ~fehi_ev:fehi
               ~sigpot_b:(Units.to_float sigpot_b)
               ~iwt4:iw
-              ~energies_ev:ti.xs.total.grid.energies_ev
+              ~energies_ev:xs_es
               ~sigma_tot_b:ti.xs.total.grid.sigma_b
-              ~sigma_el_b:ti.xs.elastic.sigma_b
+              ~sigma_el_b:xs_el
           in
-          Some
-            ({ Reconr.energies_ev = ti.xs.total.grid.energies_ev; sigma_b = sd_phi }, fehi)
+          Some (sd_phi, fehi)
       in
+      let is_inf = iz = iz_inf in
       for grp = 0 to g - 1 do
         let e_hi = bounds_f.(grp) in
         let e_lo = bounds_f.(grp + 1) in
-        let de = e_hi -. e_lo in
-        let mutable w_sum = #0.0 in
-        let mutable t_sum = #0.0 in
-        let mutable el_sum = #0.0 in
-        let mutable cap_sum = #0.0 in
-        let mutable fis_sum = #0.0 in
-        let mutable oth_sum = #0.0 in
-        let mutable n2n_sum = #0.0 in
-        let mutable n3n_sum = #0.0 in
-        let mutable np_sum = #0.0 in
-        let mutable na_sum = #0.0 in
-        let mutable inel_sum = #0.0 in
-        let mutable iv_sum = #0.0 in
-        for q = 0 to Iarray.length gl8_x - 1 do
-          let e = 0.5 *. (e_hi +. e_lo +. (de *. Iarray.get gl8_x q)) in
-          let wq = 0.5 *. de *. Iarray.get gl8_w q in
+        Array.fill acc_buf 0 16 0.0;
+        let nu_num = if is_inf && n_nb > 0 then Array.make n_nb 0.0 else [||] in
+        let nu_flx_num = if is_inf && n_nb > 0 then Array.make n_nb 0.0 else [||] in
+        let eval_quad_pt ~e ~wq ~el_mf3 ~cp_mf3 ~fs_mf3 ~ot_mf3 ~sd_v =
           let phi_base =
             F.to_float
               (eval_iwt4_precomputed_u
@@ -551,96 +987,272 @@ let collapse_temp_block
                  ~c_fis:iw_c_fis_u
                  (F.of_float e))
           in
-          let eu = F.of_float e in
-          let pt_idx = find_prob_table_idx ti.urr_tables e in
-          let mutable st = #0.0 in
-          let mutable sel = #0.0 in
-          let mutable scp = #0.0 in
-          let mutable sfs = #0.0 in
-          let mutable sot = #0.0 in
-          if pt_idx >= 0
-          then (
-            let #(tu, elu, fsu, cpu) =
-              Purr.bondarenko_shielded_u ti.urr_tables.(pt_idx) ~sigma0_b:(F.of_float s0)
-            in
-            let otu = Reconr.eval_linear_u ti.xs.other eu in
-            st <- F.add tu otu;
-            sel <- elu;
-            scp <- cpu;
-            sfs <- fsu;
-            sot <- otu)
-          else (
-            let elu = Reconr.eval_linear_u ti.xs.elastic eu in
-            let cpu = Reconr.eval_linear_u ti.xs.capture eu in
-            let fsu = Reconr.eval_linear_u ti.xs.fission eu in
-            let otu = Reconr.eval_linear_u ti.xs.other eu in
-            st <- F.add (F.add elu cpu) (F.add fsu otu);
-            sel <- elu;
-            scp <- cpu;
-            sfs <- fsu;
-            sot <- otu);
-          let phi =
-            match sd_opt with
-            | Some (sd_grid, fehi) when e <= fehi ->
-              let v = F.to_float (Reconr.eval_linear_u sd_grid eu) in
-              if v > 0.0 then v else phi_base
-            | _ ->
-              if Float.is_finite s0 && s0 < 1e9
-              then phi_base *. (s0 /. Float.max 1e-12 (F.to_float st +. s0))
-              else phi_base
+          let #(st, sel, scp, sfs, sot, in_urr) =
+            if n_urr > 0
+            then
+              eval_urr_shielded
+                ~urr_tables:ti.urr_tables
+                ~urr_el_inf
+                ~urr_fs_inf
+                ~urr_cp_inf
+                ~lssf:urr_lssf
+                ~s0
+                ~s0_u
+                ~e
+                ~el_mf3
+                ~cp_mf3
+                ~fs_mf3
+                ~ot_mf3
+            else
+              #( F.of_float (el_mf3 +. cp_mf3 +. fs_mf3 +. ot_mf3)
+               , F.of_float el_mf3
+               , F.of_float cp_mf3
+               , F.of_float fs_mf3
+               , F.of_float ot_mf3
+               , false )
           in
-          let wu = F.of_float (wq *. phi) in
-          w_sum <- F.add w_sum wu;
-          t_sum <- F.add t_sum (F.mul wu st);
-          el_sum <- F.add el_sum (F.mul wu sel);
-          cap_sum <- F.add cap_sum (F.mul wu scp);
-          fis_sum <- F.add fis_sum (F.mul wu sfs);
-          oth_sum <- F.add oth_sum (F.mul wu sot);
+          let stf = F.to_float st in
+          let self = F.to_float sel in
+          let scpf = F.to_float scp in
+          let sfsf = F.to_float sfs in
+          let sotf = F.to_float sot in
+          let phi =
+            if in_urr
+            then phi_base
+            else if sd_v > 0.0
+            then sd_v
+            else if Float.is_finite s0 && s0 < 1e9
+            then phi_base *. (s0 /. Float.max 1e-12 (stf +. s0))
+            else phi_base
+          in
+          let w_val = wq *. phi in
+          acc_buf.(0) <- acc_buf.(0) +. w_val;
+          acc_buf.(2) <- acc_buf.(2) +. (w_val *. stf);
+          let w1 =
+            if (not in_urr) && Float.is_finite s0 && s0 < 1e9
+            then w_val /. Float.max 1e-12 (stf +. s0)
+            else w_val
+          in
+          acc_buf.(1) <- acc_buf.(1) +. w1;
+          acc_buf.(3) <- acc_buf.(3) +. (w1 *. stf);
+          acc_buf.(4) <- acc_buf.(4) +. (w_val *. self);
+          acc_buf.(5) <- acc_buf.(5) +. (w_val *. scpf);
+          acc_buf.(6) <- acc_buf.(6) +. (w_val *. sfsf);
+          acc_buf.(7) <- acc_buf.(7) +. (w_val *. sotf);
+          if is_inf && n_nb > 0
+          then (
+            let fis_w = w_val *. sfsf in
+            if fis_w > 0.0
+            then (
+              acc_buf.(14) <- acc_buf.(14) +. fis_w;
+              acc_buf.(15) <- acc_buf.(15) +. (fis_w *. e));
+            for ni_i = 0 to n_nb - 1 do
+              let nu_v = eval_nubar_clamped nubars_arr.(ni_i) e in
+              nu_flx_num.(ni_i) <- nu_flx_num.(ni_i) +. (w_val *. nu_v);
+              if fis_w > 0.0 then nu_num.(ni_i) <- nu_num.(ni_i) +. (fis_w *. nu_v)
+            done);
           if mf3 <> []
           then (
             if Option.is_some mf3_16
-            then n2n_sum <- F.add n2n_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_16 e)));
+            then acc_buf.(8) <- acc_buf.(8) +. (w_val *. eval_mf3_opt mf3_16 e);
             if Option.is_some mf3_17
-            then n3n_sum <- F.add n3n_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_17 e)));
+            then acc_buf.(9) <- acc_buf.(9) +. (w_val *. eval_mf3_opt mf3_17 e);
             if Option.is_some mf3_103
-            then np_sum <- F.add np_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_103 e)));
+            then acc_buf.(10) <- acc_buf.(10) +. (w_val *. eval_mf3_opt mf3_103 e);
             if Option.is_some mf3_107
-            then na_sum <- F.add na_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_107 e)));
+            then acc_buf.(11) <- acc_buf.(11) +. (w_val *. eval_mf3_opt mf3_107 e);
             let s_inel =
               match mf3_4 with
               | Some _ -> eval_mf3_opt mf3_4 e
               | None ->
                 List.fold_left
-                  (fun acc sec ->
-                    acc
-                    +.
-                    match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
-                    | Ok v -> Float.max 0.0 v
-                    | Error _ -> 0.0)
+                  (fun acc sec -> acc +. eval_mf3_fast sec e)
                   0.0
                   mf3_inel_levels
             in
-            if s_inel > 0.0 then inel_sum <- F.add inel_sum (F.mul wu (F.of_float s_inel)));
-          (* MT=259 in NJOY s/m (Gendf divides by 100 to convert to s/cm) *)
+            if s_inel > 0.0 then acc_buf.(12) <- acc_buf.(12) +. (w_val *. s_inel));
           let v_m_s = 1.38316e4 *. sqrt e in
-          iv_sum <- F.add iv_sum (F.div wu (F.of_float v_m_s))
-        done;
+          acc_buf.(13) <- acc_buf.(13) +. (w_val /. v_m_s)
+        in
+        let integrate_seg
+          ~a_e
+          ~b_e
+          ~ek0
+          ~inv_dek
+          ~el0
+          ~del
+          ~cp0
+          ~dcp
+          ~fs0
+          ~dfs
+          ~ot0
+          ~dot
+          ~sd_info
+          =
+          if b_e > a_e
+          then (
+            let n_sub =
+              if a_e > 0.0 && b_e -. a_e > 0.05 *. a_e
+              then min 16 (max 1 (int_of_float (ceil (log (b_e /. a_e) /. 0.05))))
+              else 1
+            in
+            let eval_sub u0 u1 =
+              let du = u1 -. u0 in
+              if du > 0.0
+              then (
+                let w = 0.5 *. du in
+                let eval_one e =
+                  let t = (e -. ek0) *. inv_dek in
+                  let sd_v =
+                    match sd_info with
+                    | Some (sd_phi, k, fehi) when e <= fehi ->
+                      if k < 0
+                      then sd_phi.(0)
+                      else if k >= n_xs - 1
+                      then sd_phi.(n_xs - 1)
+                      else sd_phi.(k) +. (t *. (sd_phi.(k + 1) -. sd_phi.(k)))
+                    | _ -> 0.0
+                  in
+                  eval_quad_pt
+                    ~e
+                    ~wq:w
+                    ~el_mf3:(el0 +. (t *. del))
+                    ~cp_mf3:(cp0 +. (t *. dcp))
+                    ~fs_mf3:(fs0 +. (t *. dfs))
+                    ~ot_mf3:(ot0 +. (t *. dot))
+                    ~sd_v
+                in
+                eval_one (u0 +. (gl2_a *. du));
+                eval_one (u0 +. (gl2_b *. du)))
+            in
+            if n_sub = 1
+            then eval_sub a_e b_e
+            else (
+              let ratio = (b_e /. a_e) ** (1.0 /. float_of_int n_sub) in
+              let mutable u0 = a_e in
+              for s = 0 to n_sub - 1 do
+                let u1 = if s = n_sub - 1 then b_e else u0 *. ratio in
+                eval_sub u0 u1;
+                u0 <- u1
+              done))
+        in
+        if n_xs = 0
+        then ()
+        else if n_xs = 1
+        then (
+          let sd_info =
+            match sd_opt with
+            | Some (sd_phi, fehi) -> Some (sd_phi, 0, fehi)
+            | None -> None
+          in
+          integrate_seg
+            ~a_e:e_lo
+            ~b_e:e_hi
+            ~ek0:xs_es.(0)
+            ~inv_dek:0.0
+            ~el0:xs_el.(0)
+            ~del:0.0
+            ~cp0:xs_cp.(0)
+            ~dcp:0.0
+            ~fs0:xs_fs.(0)
+            ~dfs:0.0
+            ~ot0:xs_ot.(0)
+            ~dot:0.0
+            ~sd_info)
+        else (
+          if e_lo < xs_es.(0)
+          then (
+            let b_e = Float.min e_hi xs_es.(0) in
+            let sd_info =
+              match sd_opt with
+              | Some (sd_phi, fehi) -> Some (sd_phi, -1, fehi)
+              | None -> None
+            in
+            integrate_seg
+              ~a_e:e_lo
+              ~b_e
+              ~ek0:xs_es.(0)
+              ~inv_dek:0.0
+              ~el0:xs_el.(0)
+              ~del:0.0
+              ~cp0:xs_cp.(0)
+              ~dcp:0.0
+              ~fs0:xs_fs.(0)
+              ~dfs:0.0
+              ~ot0:xs_ot.(0)
+              ~dot:0.0
+              ~sd_info);
+          let k_start = max 0 (find_first_gt xs_es n_xs e_lo - 1) in
+          let mutable k = k_start in
+          while k < n_xs - 1 && xs_es.(k) < e_hi do
+            let ek0 = xs_es.(k) in
+            let ek1 = xs_es.(k + 1) in
+            let a_e = Float.max e_lo ek0 in
+            let b_e = Float.min e_hi ek1 in
+            if b_e > a_e && ek1 > ek0
+            then (
+              let sd_info =
+                match sd_opt with
+                | Some (sd_phi, fehi) -> Some (sd_phi, k, fehi)
+                | None -> None
+              in
+              integrate_seg
+                ~a_e
+                ~b_e
+                ~ek0
+                ~inv_dek:(1.0 /. (ek1 -. ek0))
+                ~el0:xs_el.(k)
+                ~del:(xs_el.(k + 1) -. xs_el.(k))
+                ~cp0:xs_cp.(k)
+                ~dcp:(xs_cp.(k + 1) -. xs_cp.(k))
+                ~fs0:xs_fs.(k)
+                ~dfs:(xs_fs.(k + 1) -. xs_fs.(k))
+                ~ot0:xs_ot.(k)
+                ~dot:(xs_ot.(k + 1) -. xs_ot.(k))
+                ~sd_info);
+            k <- k + 1
+          done;
+          if e_hi > xs_es.(n_xs - 1)
+          then (
+            let last = n_xs - 1 in
+            let a_e = Float.max e_lo xs_es.(last) in
+            let sd_info =
+              match sd_opt with
+              | Some (sd_phi, fehi) -> Some (sd_phi, last, fehi)
+              | None -> None
+            in
+            integrate_seg
+              ~a_e
+              ~b_e:e_hi
+              ~ek0:xs_es.(last)
+              ~inv_dek:0.0
+              ~el0:xs_el.(last)
+              ~del:0.0
+              ~cp0:xs_cp.(last)
+              ~dcp:0.0
+              ~fs0:xs_fs.(last)
+              ~dfs:0.0
+              ~ot0:xs_ot.(last)
+              ~dot:0.0
+              ~sd_info));
         let idx = (iz * g) + grp in
-        let wf = F.to_float w_sum in
+        let wf = acc_buf.(0) in
         flx_a.(idx) <- wf;
         if wf > 0.0
         then (
           let inv = 1.0 /. wf in
-          tot_a.(idx) <- F.to_float t_sum *. inv;
-          el_a.(idx) <- F.to_float el_sum *. inv;
-          cap_a.(idx) <- F.to_float cap_sum *. inv;
-          fis_a.(idx) <- F.to_float fis_sum *. inv;
-          let oth_v = F.to_float oth_sum *. inv in
+          tot_a.(idx) <- acc_buf.(2) *. inv;
+          let w1f = acc_buf.(1) in
+          tot_p1_a.(idx) <- (if w1f > 0.0 then acc_buf.(3) /. w1f else tot_a.(idx));
+          el_a.(idx) <- acc_buf.(4) *. inv;
+          cap_a.(idx) <- acc_buf.(5) *. inv;
+          fis_a.(idx) <- acc_buf.(6) *. inv;
+          let oth_v = acc_buf.(7) *. inv in
           oth_a.(idx) <- oth_v;
-          n2n_a.(idx) <- F.to_float n2n_sum *. inv;
-          n3n_a.(idx) <- F.to_float n3n_sum *. inv;
-          let np_v = F.to_float np_sum *. inv in
-          let na_v = F.to_float na_sum *. inv in
+          n2n_a.(idx) <- acc_buf.(8) *. inv;
+          n3n_a.(idx) <- acc_buf.(9) *. inv;
+          let np_v = acc_buf.(10) *. inv in
+          let na_v = acc_buf.(11) *. inv in
           let abs_oth = np_v +. na_v in
           if abs_oth > oth_v && abs_oth > 0.0
           then (
@@ -650,11 +1262,22 @@ let collapse_temp_block
           else (
             np_a.(idx) <- np_v;
             na_a.(idx) <- na_v);
-          inel_a.(idx) <- F.to_float inel_sum *. inv;
-          inv_v_a.(idx) <- F.to_float iv_sum *. inv)
+          inel_a.(idx) <- acc_buf.(12) *. inv;
+          inv_v_a.(idx) <- acc_buf.(13) *. inv;
+          if is_inf && n_nb > 0
+          then (
+            let nu_den = acc_buf.(14) in
+            if nu_den > 0.0 then e_fis_cen.(grp) <- acc_buf.(15) /. nu_den;
+            for ni_i = 0 to n_nb - 1 do
+              nb_vals.(ni_i).(grp)
+              <- (if nu_den > 0.0
+                  then nu_num.(ni_i) /. nu_den
+                  else nu_flx_num.(ni_i) *. inv)
+            done))
       done
     done;
     Hashtbl.replace rx_by_mt 1 tot_a;
+    Hashtbl.replace rx_p1_by_mt 1 tot_p1_a;
     Hashtbl.replace rx_by_mt 2 el_a;
     Hashtbl.replace rx_by_mt 102 cap_a;
     Hashtbl.replace rx_by_mt 18 fis_a;
@@ -668,46 +1291,27 @@ let collapse_temp_block
     then Hashtbl.replace rx_by_mt 4 oth_a;
     Hashtbl.replace rx_by_mt 259 inv_v_a;
     Hashtbl.replace flux_by_mt 1 flx_a;
-    (* Nubar MT=452, 455, 456 (clamp tabulated queries to endpoints) *)
-    let eval_nubar_clamped (nb : Mf1_nubar.nubar_section) e =
-      match nb.data with
-      | Mf1_nubar.Tabulated tab ->
-        let n = Array.length tab.Endf_tab.x in
-        if n = 0
-        then 0.0
-        else if e <= tab.x.(0)
-        then Float.max 0.0 tab.y.(0)
-        else if e >= tab.x.(n - 1)
-        then Float.max 0.0 tab.y.(n - 1)
-        else (
-          match Mf1_nubar.eval_nubar nb e with
-          | Ok v -> Float.max 0.0 v
-          | Error _ -> 0.0)
-      | Mf1_nubar.Polynomial _ ->
-        (match Mf1_nubar.eval_nubar nb e with
-         | Ok v -> Float.max 0.0 v
-         | Error _ -> 0.0)
-    in
-    let delayed_lambda_s_inv =
-      List.fold_left
-        (fun acc (nb : Mf1_nubar.nubar_section) ->
-          let arr = mk_arr () in
-          for grp = 0 to g - 1 do
-            let e_mid = sqrt (bounds_f.(grp) *. bounds_f.(grp + 1)) in
-            let nu = eval_nubar_clamped nb e_mid in
-            for iz = 0 to n_s0 - 1 do
-              arr.((iz * g) + grp) <- nu
-            done
-          done;
-          Hashtbl.replace rx_by_mt nb.mt arr;
-          if nb.mt = 455 && Array.length nb.delayed_lambda_s_inv > 0
-          then Some nb.delayed_lambda_s_inv
-          else acc)
-        None
-        ni.nubars
-    in
-    let iz_inf = Gendf.index_of_max_sigma0 cfg.sigma0_b in
+    (* Nubar MT=452, 455, 456 (fission-rate-weighted at infinite dilution) *)
+    let mutable delayed_lambda_s_inv : float array option = None in
+    let mutable nu_p_inf_opt : float array option = None in
+    let mutable nu_t_inf_opt : float array option = None in
+    for ni_i = 0 to n_nb - 1 do
+      let nb = nubars_arr.(ni_i) in
+      let arr = mk_arr () in
+      for grp = 0 to g - 1 do
+        let nu = nb_vals.(ni_i).(grp) in
+        for iz = 0 to n_s0 - 1 do
+          arr.((iz * g) + grp) <- nu
+        done
+      done;
+      Hashtbl.replace rx_by_mt nb.mt arr;
+      if nb.mt = 456 then nu_p_inf_opt <- Some nb_vals.(ni_i);
+      if nb.mt = 452 then nu_t_inf_opt <- Some nb_vals.(ni_i);
+      if nb.mt = 455 && Array.length nb.delayed_lambda_s_inv > 0
+      then delayed_lambda_s_inv <- Some nb.delayed_lambda_s_inv
+    done;
     let flux_inf = Array.sub flx_a (iz_inf * g) g in
+    let fis_inf = Array.sub fis_a (iz_inf * g) g in
     let mf4_el = List.find_opt (fun (s : Mf4_angle.mf4_section) -> s.mt = 2) ni.mf4 in
     let scatter_inf_csr =
       if is_lowest_temp
@@ -725,13 +1329,44 @@ let collapse_temp_block
             ~mf6_sections:ni.mf6
             ~sigma_other:ti.xs.other
             ~mf3
+            ~iwt4
+            ~mf4:ni.mf4
+            ~mf5:ni.mf5
             ())
       else [||]
     in
     let fission_mat_dst =
       match List.find_opt (fun (s : Mf5_energy.mf5_section) -> s.mt = 18) ni.mf5 with
-      | Some s -> Mf5_energy.group_spectrum s ~e_in_ev:1.0e6 bounds_f
       | None -> Array.make g 0.0
+      | Some s ->
+        let nu_src =
+          match nu_p_inf_opt with
+          | Some a -> a
+          | None ->
+            (match nu_t_inf_opt with
+             | Some a -> a
+             | None -> Array.make g 1.0)
+        in
+        let accum = Array.make g 0.0 in
+        let mutable w_tot = 0.0 in
+        for src = 0 to g - 1 do
+          let w_src = nu_src.(src) *. fis_inf.(src) *. flux_inf.(src) in
+          if w_src > 0.0
+          then (
+            let sp = Mf5_energy.group_spectrum s ~e_in_ev:e_fis_cen.(src) bounds_f in
+            for dst = 0 to min g (Array.length sp) - 1 do
+              accum.(dst) <- accum.(dst) +. (w_src *. sp.(dst))
+            done;
+            w_tot <- w_tot +. w_src)
+        done;
+        if w_tot > 0.0
+        then (
+          let inv_w = 1.0 /. w_tot in
+          for dst = 0 to g - 1 do
+            accum.(dst) <- accum.(dst) *. inv_w
+          done;
+          accum)
+        else Mf5_energy.group_spectrum s ~e_in_ev:1.0e6 bounds_f
     in
     let chi_delayed_by_family, chi_delayed_abundances =
       match List.find_opt (fun (s : Mf5_energy.mf5_section) -> s.mt = 455) ni.mf5 with
@@ -806,6 +1441,7 @@ let collapse_nuclide
   ?(allow_upscatter = false)
   ?(thermal_csr : Gendf.csr_scatter array option)
   ?(mf3 : Mf3_xs.mf3_section list = [])
+  ?(urr_lssf = 0)
   ~(cfg : Njoy_pipeline.groupr_config)
   (ni : nuclide_inputs)
   : (Gendf.gendf_nuclide, E.t) result
@@ -827,6 +1463,7 @@ let collapse_nuclide
             ~allow_upscatter
             ?thermal_csr
             ~mf3
+            ~urr_lssf
             ~cfg
             ni
             sorted.(i)

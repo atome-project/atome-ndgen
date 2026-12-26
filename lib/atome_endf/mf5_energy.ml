@@ -48,9 +48,6 @@ let[@cold] err_tab e : ('a, E.t) result = Error (E.Endf_tab_error e)
 let inv_sqrt_pi = 1.0 /. sqrt (4.0 *. atan 1.0)
 let two_inv_sqrt_pi = 2.0 *. inv_sqrt_pi
 
-(* Precomputed 8-point midpoint quadrature offsets on [0, 1]. *)
-let mid8_t : float iarray = Iarray.init 8 (fun q -> (float_of_int q +. 0.5) /. 8.0)
-
 let eval_tab1_or_clamp (t : Endf_tab.tab1) x =
   let n = Array.length t.x in
   if n = 0
@@ -233,7 +230,6 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
   then [||]
   else (
     let out = Array.make g 0.0 in
-    let nq = 8 in
     let mutable sum = 0.0 in
     for grp = 0 to g - 1 do
       let e_hi = bounds_ev.(grp) in
@@ -241,12 +237,18 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
       let de = e_hi -. e_lo in
       if de > 0.0
       then (
+        let nq =
+          if e_lo > 0.0 && e_hi /. e_lo > 2.0
+          then min 32 (max 16 (int_of_float (ceil (8.0 *. log (e_hi /. e_lo)))))
+          else 16
+        in
+        let inv_nq = 1.0 /. float_of_int nq in
         let mutable acc = 0.0 in
         for q = 0 to nq - 1 do
-          let e = e_lo +. (Iarray.get mid8_t q *. de) in
+          let e = e_lo +. ((float_of_int q +. 0.5) *. inv_nq *. de) in
           acc <- acc +. eval_spectrum sec ~e_in_ev ~e_out_ev:e
         done;
-        let v = acc *. 0.125 *. de in
+        let v = acc *. inv_nq *. de in
         out.(grp) <- v;
         sum <- sum +. v)
     done;

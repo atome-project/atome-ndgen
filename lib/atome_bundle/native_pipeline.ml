@@ -199,6 +199,7 @@ type compiled_endf =
   ; recon : Reconr.reconstructed_nuclide
   ; broadened : (Units.kelvin Units.qty * Reconr.reconstructed_nuclide) array
   ; urr_by_temp : Njoy_pipeline.prob_table array array
+  ; urr_lssf : int
   ; mf3 : Mf3_xs.mf3_section list
   ; nubars : Mf1_nubar.nubar_section list
   ; mf4 : Mf4_angle.mf4_section list
@@ -349,6 +350,11 @@ let compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg (path : string)
       fill_u 0
     | _ -> Ok ()
   in
+  let urr_lssf =
+    match mf2_opt with
+    | Some s when Array.length s.unresolved > 0 -> s.unresolved.(0).lssf
+    | _ -> 0
+  in
   Ok
     { mat
     ; zai
@@ -359,6 +365,7 @@ let compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg (path : string)
     ; recon
     ; broadened
     ; urr_by_temp
+    ; urr_lssf
     ; mf3 = mf3_secs
     ; nubars
     ; mf4
@@ -867,17 +874,49 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
         ; sigma0_b = s0s
         }
       in
-      let groupr_cfg_local =
-        { Njoy_pipeline.energy_bounds_ev = bq
-        ; legendre_order_max = l_max
-        ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
-        ; temps_k = ts
-        ; sigma0_b = s0s
-        }
-      in
       match compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p with
       | Error e -> Error (Atome_error.App.File_context { path = p; cause = e })
       | Ok c ->
+        let weight_mode =
+          match Nuclide_id.to_int c.zai / 10 with
+          | 92238 ->
+            Njoy_pipeline.Iwt_neg4_slowing_down
+              { iwt4 = Njoy_pipeline.default_iwt4_params
+              ; fehi_ev = Units.ev 4000.0
+              ; sigpot_b = Units.barn 11.2
+              ; nflmax = 200000
+              }
+          | 94239 ->
+            Njoy_pipeline.Iwt_neg4_slowing_down
+              { iwt4 = Njoy_pipeline.default_iwt4_params
+              ; fehi_ev = Units.ev 2000.0
+              ; sigpot_b = Units.barn 10.3
+              ; nflmax = 200000
+              }
+          | 94240 ->
+            Njoy_pipeline.Iwt_neg4_slowing_down
+              { iwt4 = Njoy_pipeline.default_iwt4_params
+              ; fehi_ev = Units.ev 2000.0
+              ; sigpot_b = Units.barn 10.6
+              ; nflmax = 200000
+              }
+          | 92235 ->
+            Njoy_pipeline.Iwt_neg4_slowing_down
+              { iwt4 = Njoy_pipeline.default_iwt4_params
+              ; fehi_ev = Units.ev 2000.0
+              ; sigpot_b = Units.barn 11.5
+              ; nflmax = 200000
+              }
+          | _ -> Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
+        in
+        let groupr_cfg_local =
+          { Njoy_pipeline.energy_bounds_ev = bq
+          ; legendre_order_max = l_max
+          ; weight_mode
+          ; temps_k = ts
+          ; sigma0_b = s0s
+          }
+        in
         let temps =
           Array.mapi
             (fun ti (tk, xs) ->
@@ -895,7 +934,12 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
           }
         in
         (match
-           Groupr.collapse_nuclide ~log:Atome_log.noop ~mf3:c.mf3 ~cfg:groupr_cfg_local ni
+           Groupr.collapse_nuclide
+             ~log:Atome_log.noop
+             ~mf3:c.mf3
+             ~urr_lssf:c.urr_lssf
+             ~cfg:groupr_cfg_local
+             ni
          with
          | Error e ->
            Error

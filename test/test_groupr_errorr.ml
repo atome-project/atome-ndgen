@@ -731,6 +731,194 @@ let test_real_endf_pu241_integration () =
            Alcotest.(check bool) "CE mf5 non-empty" true (Array.length ce.mf5 > 0)))
 ;;
 
+let test_groupr_parity_physics_fixes () =
+  let zai =
+    match Nuclide_id.make ~z:92 ~a:238 ~isomer:0 with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Atome_error.Nuclide_id.to_string e)
+  in
+  (* 1. Pointwise integration captures a sharp narrow resonance missed by 8 GL points. *)
+  let es = [| 10.0; 14.99; 15.0; 15.01; 100.0 |] in
+  let cap = [| 0.0; 0.0; 1000.0; 0.0; 0.0 |] in
+  let el = Array.make 5 1.0 in
+  let fis = Array.make 5 0.0 in
+  let oth = Array.make 5 0.0 in
+  let tot = Array.init 5 (fun i -> el.(i) +. cap.(i)) in
+  let xs : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es; sigma_b = tot }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es; sigma_b = el }
+    ; capture = { energies_ev = es; sigma_b = cap }
+    ; fission = { energies_ev = es; sigma_b = fis }
+    ; other = { energies_ev = es; sigma_b = oth }
+    }
+  in
+  let cfg : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array [| 100.0; 10.0 |]
+    ; legendre_order_max = 1
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
+    ; temps_k = [| Units.kelvin 300.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10; 10.0 |]
+    }
+  in
+  let ni : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 237.0
+    ; temps = [| { temp_k = Units.kelvin 300.0; xs; urr_tables = [||] } |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  (match Groupr.collapse_nuclide ~cfg ni with
+   | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+   | Ok gn ->
+     let cap_inf = gn.sigma_inf.(2) in
+     Alcotest.(check bool) "pointwise captures narrow spike > 0.1 b" true (cap_inf > 0.1));
+  (* 2. LSSF=1 preserves exact MF=3 at sigma0=1e10 while shielding at finite sigma0. *)
+  let mk_tbl e_ev =
+    { Njoy_pipeline.energy_ev = Units.ev e_ev
+    ; bands =
+        [| { prob = 0.5
+           ; tot_b = Units.barn 2.0
+           ; ela_b = Units.barn 1.0
+           ; fis_b = Units.barn 0.0
+           ; cap_b = Units.barn 1.0
+           }
+         ; { prob = 0.5
+           ; tot_b = Units.barn 100.0
+           ; ela_b = Units.barn 1.0
+           ; fis_b = Units.barn 0.0
+           ; cap_b = Units.barn 99.0
+           }
+        |]
+    }
+  in
+  let es_u = [| 10.0; 100.0 |] in
+  let xs_u : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_u; sigma_b = [| 12.0; 12.0 |] }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_u; sigma_b = [| 10.0; 10.0 |] }
+    ; capture = { energies_ev = es_u; sigma_b = [| 2.0; 2.0 |] }
+    ; fission = { energies_ev = es_u; sigma_b = [| 0.0; 0.0 |] }
+    ; other = { energies_ev = es_u; sigma_b = [| 0.0; 0.0 |] }
+    }
+  in
+  let ni_u : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 237.0
+    ; temps =
+        [| { temp_k = Units.kelvin 300.0
+           ; xs = xs_u
+           ; urr_tables = [| mk_tbl 10.0; mk_tbl 100.0 |]
+           }
+        |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  (match Groupr.collapse_nuclide ~urr_lssf:1 ~cfg ni_u with
+   | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+   | Ok gn ->
+     Alcotest.(check (float 1e-6)) "LSSF=1 cap_inf == exact MF=3" 2.0 gn.sigma_inf.(2);
+     (* f_factors: [rx_ss=1 (capture), t=0, s0=1 (10b), g=0] *)
+     let f_cap = gn.f_factors.((1 * 1 * 2 * 1) + 1) in
+     Alcotest.(check bool) "LSSF=1 shields capture at sigma0=10" true (f_cap < 0.8));
+  (* 3. Discrete inelastic MF=3/MT=51 produces off-diagonal dst > src scatter. *)
+  let mf3_51 : Mf3_xs.mf3_section =
+    { mt = 51
+    ; qm_ev = Units.ev (-1.0e5)
+    ; qi_ev = Units.ev (-1.0e5)
+    ; lr = 0
+    ; table =
+        { Endf_tab.c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+        ; x = [| 1.0e5; 1.0e7 |]
+        ; y = [| 1.0; 1.0 |]
+        }
+    }
+  in
+  let b_in = [| 1.0e7; 1.0e6; 1.0e5; 1.0e4 |] in
+  let el_zero = { Reconr.energies_ev = [| 1.0e4; 1.0e7 |]; sigma_b = [| 0.0; 0.0 |] } in
+  let csr_in =
+    Groupr.elastic_transfer_csr
+      ~awr:237.0
+      ~max_l:1
+      ~bounds_ev:b_in
+      ~flux:[| 1.0; 1.0; 1.0 |]
+      ~sigma_el:el_zero
+      ~mf4_el:None
+      ~mf3:[ mf3_51 ]
+      ()
+  in
+  let p0 = csr_in.(0) in
+  let mutable off_sum = 0.0 in
+  for dst = 0 to 2 do
+    for idx = p0.indptr.(dst) to p0.indptr.(dst + 1) - 1 do
+      if dst > p0.indices.(idx) then off_sum <- off_sum +. p0.values.(idx)
+    done
+  done;
+  Alcotest.(check bool) "discrete MT=51 downscatters" true (off_sum > 0.0);
+  (* 4. Fission-rate-weighted nubar weights toward high-fission/low-energy side. *)
+  let nb_tab : Mf1_nubar.nubar_section =
+    { mt = 456
+    ; data = Mf1_nubar.Polynomial [| 2.0; 2.0e-7 |]
+    ; delayed_lambda_s_inv = [||]
+    }
+  in
+  let es_f = [| 1.0e7; 2.0e7 |] in
+  let xs_f : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_f; sigma_b = [| 10.0; 10.0 |] }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_f; sigma_b = [| 5.0; 5.0 |] }
+    ; capture = { energies_ev = es_f; sigma_b = [| 0.0; 0.0 |] }
+    ; fission = { energies_ev = es_f; sigma_b = [| 5.0; 5.0 |] }
+    ; other = { energies_ev = es_f; sigma_b = [| 0.0; 0.0 |] }
+    }
+  in
+  let cfg_f : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array [| 2.0e7; 1.0e7 |]
+    ; legendre_order_max = 0
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
+    ; temps_k = [| Units.kelvin 300.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10 |]
+    }
+  in
+  let ni_f : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 237.0
+    ; temps = [| { temp_k = Units.kelvin 300.0; xs = xs_f; urr_tables = [||] } |]
+    ; nubars = [ nb_tab ]
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  match Groupr.collapse_nuclide ~cfg:cfg_f ni_f with
+  | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+  | Ok gn ->
+    let mid_nu = 2.0 +. (2.0e-7 *. sqrt (1.0e7 *. 2.0e7)) in
+    Alcotest.(check bool)
+      "fission-weighted nubar below geometric midpoint on fast tail"
+      true
+      (gn.nu_prompt.(0) < mid_nu)
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -750,5 +938,9 @@ let suite =
       "real_endf_pu241_mg_and_ce_integration"
       `Quick
       test_real_endf_pu241_integration
+  ; Alcotest.test_case
+      "groupr_parity_physics_fixes"
+      `Quick
+      test_groupr_parity_physics_fixes
   ]
 ;;

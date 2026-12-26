@@ -432,6 +432,7 @@ if [[ "${NO_NJOY}" -eq 1 ]]; then
   "bell_factor": 1.20,
   "mean_chord_cm": [0.60, 0.60, 1.12, 0.72, 1.40, 3.00, 1.40, 0.85, 2.50, 3.00],
   "dancoff": [0.30, 0.30, 0.22, 0.28, 0.15, 0.05, 0.15, 0.20, 0.10, 0.05],
+  "legendre_order_max": 3,
   "endf_files": [$(json_list "${ENDF_JSON_LIST[@]}")],
   "with_covariances": ${WITH_COV_JSON}
 }

@@ -245,20 +245,34 @@ let generate_table
         if pt.d_ev > 0.0
         then (
           let g_j = Mf2_resonance.spin_factor (abs_float grp.aj) ur.spin in
+          let a_ch = Mf2_resonance.channel_radius 0 awri ur.ap_1e12cm in
+          let rho = k_e *. a_ch in
+          let v_l =
+            if grp.l = 0 || rho <= 0.0
+            then 1.0
+            else (
+              match Mf2_resonance.penetrability grp.l rho with
+              | Ok p -> p /. rho
+              | Error _ -> 1.0)
+          in
           grp_four_pi_gj.(g_idx) <- 4.0 *. pi_over_k2 *. g_j;
           grp_doppler.(g_idx)
           <- (if temp_k > 0.0
               then sqrt (4.0 *. k_boltzmann_ev_per_k *. temp_k *. energy_ev /. awri)
               else 0.0);
           grp_d_ev.(g_idx) <- pt.d_ev;
-          grp_gn_base.(g_idx) <- pt.gn_ev *. sqrt_e;
+          grp_gn_base.(g_idx) <- pt.gn_ev *. sqrt_e *. v_l;
           grp_gg.(g_idx) <- pt.gg_ev;
           grp_gf.(g_idx) <- pt.gf_ev;
           grp_gx.(g_idx) <- pt.gx_ev;
           grp_kn.(g_idx) <- max 1 (int_of_float (Float.round (Float.max 1.0 grp.amun)));
-          grp_kg.(g_idx) <- max 1 (int_of_float (Float.round (Float.max 1.0 grp.amug)));
-          grp_kf.(g_idx) <- max 1 (int_of_float (Float.round (Float.max 1.0 grp.amuf)));
-          grp_kx.(g_idx) <- max 1 (int_of_float (Float.round (Float.max 1.0 grp.amux))))
+          (* ENDF-6 §2.3.1: AMUG/AMUF/AMUX = 0 denotes constant width (no fluctuation). *)
+          grp_kg.(g_idx)
+          <- (if grp.amug <= 0.0 then 0 else int_of_float (Float.round grp.amug));
+          grp_kf.(g_idx)
+          <- (if grp.amuf <= 0.0 then 0 else int_of_float (Float.round grp.amuf));
+          grp_kx.(g_idx)
+          <- (if grp.amux <= 0.0 then 0 else int_of_float (Float.round grp.amux)))
     done;
     let seed_base_u = I64.of_int64 cfg.seed_base in
     let energy_u = F.of_float energy_ev in
@@ -295,9 +309,21 @@ let generate_table
             if side = 1 then e_pos <- F.sub energy_u (F.mul (F.sub #1.0 u0) d_ev);
             for _ = 0 to n_res_side - 1 do
               let #(gn, c1) = draw_chi2_k_u seed c_cur kn gn_base in
-              let #(gg, c2) = draw_chi2_k_u seed c1 kg gg_mean in
-              let #(gf, c3) = draw_chi2_k_u seed c2 kf gf_mean in
-              let #(gx, c4) = draw_chi2_k_u seed c3 kx gx_mean in
+              let #(gg, c2) =
+                if kg <= 0 || F.to_float gg_mean <= 0.0
+                then #(gg_mean, c1)
+                else draw_chi2_k_u seed c1 kg gg_mean
+              in
+              let #(gf, c3) =
+                if kf <= 0 || F.to_float gf_mean <= 0.0
+                then #(gf_mean, c2)
+                else draw_chi2_k_u seed c2 kf gf_mean
+              in
+              let #(gx, c4) =
+                if kx <= 0 || F.to_float gx_mean <= 0.0
+                then #(gx_mean, c3)
+                else draw_chi2_k_u seed c3 kx gx_mean
+              in
               c_cur <- c4;
               let gt = F.add (F.add gn gg) (F.add gf gx) in
               if F.to_float gt > 0.0
