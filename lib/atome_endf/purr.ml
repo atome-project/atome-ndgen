@@ -9,23 +9,8 @@ module E = Atome_error.Purr
 
 let pi = 4.0 *. atan 1.0
 let two_pi = 2.0 *. pi
-let inv_sqrt_pi = 1.0 /. sqrt pi
 let k_boltzmann_ev_per_k = 8.617333262e-5
-let voigt_half_n = 16
-let voigt_dt = 6.0 /. float_of_int voigt_half_n
-
-(* Precomputed 16-point symmetric midpoint quadrature nodes (2*t) and weights (exp(-t^2) *
-   dt) on [0, 6] for [voigt_psi_u]. Stored as immutable [float iarray] so portable worker
-   domains read them concurrently without copying or synchronization. *)
-let voigt_two_t : float iarray =
-  Iarray.init voigt_half_n (fun i -> 2.0 *. (float_of_int i +. 0.5) *. voigt_dt)
-;;
-
-let voigt_w : float iarray =
-  Iarray.init voigt_half_n (fun i ->
-    let t = (float_of_int i +. 0.5) *. voigt_dt in
-    exp (-.(t *. t)) *. voigt_dt)
-;;
+let sqrt_pi_half = 0.88622692545275801
 
 (* - SplitMix64 section - *)
 
@@ -76,27 +61,126 @@ let[@inline] [@zero_alloc] wigner_spacing_u (d_bar : float#) (u : float#) : floa
   F.mul d_bar (F.of_float (sqrt (-4.0 /. pi *. log (F.to_float one_minus_u))))
 ;;
 
-(** Symmetric Voigt profile [psi(xi, x)] via precomputed 32-point symmetric midpoint
-    quadrature (exact Lorentzian limit when [xi <= 0] or [xi > 50]). Keeps [acc] in an
-    unboxed FP register via [let mutable acc = #0.0] under [[@zero_alloc]]. *)
-let[@inline] [@zero_alloc] voigt_psi_u (xi : float#) (x : float#) : float# =
+(** Unboxed complex Faddeeva function [w(x + i*y)] for [y > 0] using Humlicek W4 rational
+    approximations. Fully allocation-free under [[@@zero_alloc]]. *)
+let[@inline] [@zero_alloc] faddeeva_u (x : float#) (y : float#) : #(float# * float#) =
+  let cmul_re (ar : float#) (ai : float#) (br : float#) (bi : float#) : float# =
+    F.sub (F.mul ar br) (F.mul ai bi)
+  in
+  let cmul_im (ar : float#) (ai : float#) (br : float#) (bi : float#) : float# =
+    F.add (F.mul ar bi) (F.mul ai br)
+  in
+  let xf = F.to_float x in
+  let yf = F.to_float y in
+  let ax = Float.abs xf in
+  let s = ax +. yf in
+  let tr = F.of_float yf in
+  let ti = F.of_float (-.ax) in
+  let ur = cmul_re tr ti tr ti in
+  let ui = cmul_im tr ti tr ti in
+  let #(wr, wi) =
+    if s >= 15.0
+    then (
+      let nr = F.mul tr (F.of_float 0.5641896) in
+      let ni = F.mul ti (F.of_float 0.5641896) in
+      let dr = F.add (F.of_float 0.5) ur in
+      let di = ui in
+      let inv = F.div #1.0 (F.add (F.mul dr dr) (F.mul di di)) in
+      #( F.mul (F.add (F.mul nr dr) (F.mul ni di)) inv
+       , F.mul (F.sub (F.mul ni dr) (F.mul nr di)) inv ))
+    else if s >= 5.5
+    then (
+      let pr = F.add (F.of_float 1.410474) (F.mul (F.of_float 0.5641896) ur) in
+      let pi_ = F.mul (F.of_float 0.5641896) ui in
+      let nr = cmul_re tr ti pr pi_ in
+      let ni = cmul_im tr ti pr pi_ in
+      let qr = F.add (F.of_float 3.0) ur in
+      let qi = ui in
+      let dr = F.add (F.of_float 0.75) (cmul_re ur ui qr qi) in
+      let di = cmul_im ur ui qr qi in
+      let inv = F.div #1.0 (F.add (F.mul dr dr) (F.mul di di)) in
+      #( F.mul (F.add (F.mul nr dr) (F.mul ni di)) inv
+       , F.mul (F.sub (F.mul ni dr) (F.mul nr di)) inv ))
+    else if yf >= (0.195 *. ax) -. 0.176
+    then (
+      let n1r = F.add (F.of_float 3.778987) (F.mul (F.of_float 0.5642236) tr) in
+      let n1i = F.mul (F.of_float 0.5642236) ti in
+      let n2r = F.add (F.of_float 11.96482) (cmul_re tr ti n1r n1i) in
+      let n2i = cmul_im tr ti n1r n1i in
+      let n3r = F.add (F.of_float 20.20933) (cmul_re tr ti n2r n2i) in
+      let n3i = cmul_im tr ti n2r n2i in
+      let nr = F.add (F.of_float 16.4955) (cmul_re tr ti n3r n3i) in
+      let ni = cmul_im tr ti n3r n3i in
+      let d1r = F.add (F.of_float 6.699398) tr in
+      let d1i = ti in
+      let d2r = F.add (F.of_float 21.69274) (cmul_re tr ti d1r d1i) in
+      let d2i = cmul_im tr ti d1r d1i in
+      let d3r = F.add (F.of_float 39.27121) (cmul_re tr ti d2r d2i) in
+      let d3i = cmul_im tr ti d2r d2i in
+      let d4r = F.add (F.of_float 38.82363) (cmul_re tr ti d3r d3i) in
+      let d4i = cmul_im tr ti d3r d3i in
+      let dr = F.add (F.of_float 16.4955) (cmul_re tr ti d4r d4i) in
+      let di = cmul_im tr ti d4r d4i in
+      let inv = F.div #1.0 (F.add (F.mul dr dr) (F.mul di di)) in
+      #( F.mul (F.add (F.mul nr dr) (F.mul ni di)) inv
+       , F.mul (F.sub (F.mul ni dr) (F.mul nr di)) inv ))
+    else (
+      let ur_f = F.to_float ur in
+      let ui_f = F.to_float ui in
+      let eu = exp ur_f in
+      let er = F.of_float (eu *. cos ui_f) in
+      let ei = F.of_float (eu *. sin ui_f) in
+      let p1r = F.sub (F.of_float 1.320522) (F.mul (F.of_float 0.56419) ur) in
+      let p1i = F.neg (F.mul (F.of_float 0.56419) ui) in
+      let p2r = F.sub (F.of_float 35.76683) (cmul_re ur ui p1r p1i) in
+      let p2i = F.neg (cmul_im ur ui p1r p1i) in
+      let p3r = F.sub (F.of_float 219.0313) (cmul_re ur ui p2r p2i) in
+      let p3i = F.neg (cmul_im ur ui p2r p2i) in
+      let p4r = F.sub (F.of_float 1540.787) (cmul_re ur ui p3r p3i) in
+      let p4i = F.neg (cmul_im ur ui p3r p3i) in
+      let p5r = F.sub (F.of_float 3321.9905) (cmul_re ur ui p4r p4i) in
+      let p5i = F.neg (cmul_im ur ui p4r p4i) in
+      let p6r = F.sub (F.of_float 36183.31) (cmul_re ur ui p5r p5i) in
+      let p6i = F.neg (cmul_im ur ui p5r p5i) in
+      let nr = cmul_re tr ti p6r p6i in
+      let ni = cmul_im tr ti p6r p6i in
+      let q1r = F.sub (F.of_float 1.841439) ur in
+      let q1i = F.neg ui in
+      let q2r = F.sub (F.of_float 61.57037) (cmul_re ur ui q1r q1i) in
+      let q2i = F.neg (cmul_im ur ui q1r q1i) in
+      let q3r = F.sub (F.of_float 364.2191) (cmul_re ur ui q2r q2i) in
+      let q3i = F.neg (cmul_im ur ui q2r q2i) in
+      let q4r = F.sub (F.of_float 2186.181) (cmul_re ur ui q3r q3i) in
+      let q4i = F.neg (cmul_im ur ui q3r q3i) in
+      let q5r = F.sub (F.of_float 9022.228) (cmul_re ur ui q4r q4i) in
+      let q5i = F.neg (cmul_im ur ui q4r q4i) in
+      let q6r = F.sub (F.of_float 24322.84) (cmul_re ur ui q5r q5i) in
+      let q6i = F.neg (cmul_im ur ui q5r q5i) in
+      let dr = F.sub (F.of_float 32066.6) (cmul_re ur ui q6r q6i) in
+      let di = F.neg (cmul_im ur ui q6r q6i) in
+      let inv = F.div #1.0 (F.add (F.mul dr dr) (F.mul di di)) in
+      let rr = F.mul (F.add (F.mul nr dr) (F.mul ni di)) inv in
+      let ri = F.mul (F.sub (F.mul ni dr) (F.mul nr di)) inv in
+      #(F.sub er rr, F.sub ei ri))
+  in
+  if xf < 0.0 then #(wr, F.neg wi) else #(wr, wi)
+;;
+
+(** Exact Doppler-broadened symmetric [psi(xi, x)] and antisymmetric [chi(xi, x)]
+    line-shape functions via Humlicek W4 Faddeeva (exact Lorentzian limit when [xi <= 0]
+    or [xi > 50]). Fully allocation-free under [[@@zero_alloc]]. *)
+let[@inline] [@zero_alloc] voigt_psi_chi_u (xi : float#) (x : float#) : #(float# * float#)
+  =
   let xif = F.to_float xi in
   if xif <= 0.0 || (not (xif < Float.infinity)) || xif > 50.0
-  then F.div #1.0 (F.add #1.0 (F.mul x x))
+  then (
+    let inv = F.div #1.0 (F.add #1.0 (F.mul x x)) in
+    #(inv, F.mul x inv))
   else (
-    let inv_xi = F.div #1.0 xi in
-    let mutable acc = #0.0 in
-    for i = 0 to voigt_half_n - 1 do
-      let two_t = F.of_float (Iarray.get voigt_two_t i) in
-      let w = F.of_float (Iarray.get voigt_w i) in
-      let shift = F.mul two_t inv_xi in
-      let d1 = F.sub x shift in
-      let d2 = F.add x shift in
-      let l1 = F.div #1.0 (F.add #1.0 (F.mul d1 d1)) in
-      let l2 = F.div #1.0 (F.add #1.0 (F.mul d2 d2)) in
-      acc <- F.add acc (F.mul w (F.add l1 l2))
-    done;
-    F.mul (F.of_float inv_sqrt_pi) acc)
+    let half_xi = F.mul (F.of_float 0.5) xi in
+    let #(wr, wi) = faddeeva_u (F.mul half_xi x) half_xi in
+    let scale = F.mul (F.of_float sqrt_pi_half) xi in
+    #(F.mul scale wr, F.mul scale wi))
 ;;
 
 (** Interpolates average URR parameters inside one [(l, J)] group at [energy_ev]. *)
@@ -192,11 +276,13 @@ let generate_table
   then Error (E.Invalid_urr_params "unresolved range has no (l, J) groups")
   else (
     let n_lad = cfg.n_ladders in
-    let s_tot = Array.make n_lad 0.0 in
-    let s_el_arr = Array.make n_lad 0.0 in
-    let s_fis_arr = Array.make n_lad 0.0 in
-    let s_cap_arr = Array.make n_lad 0.0 in
-    let n_res_side = 8 in
+    let n_samp = n_lad * 8 in
+    let s_tot = Array.make n_samp 0.0 in
+    let s_el_arr = Array.make n_samp 0.0 in
+    let s_fis_arr = Array.make n_samp 0.0 in
+    let s_cap_arr = Array.make n_samp 0.0 in
+    let n_res_side = 12 in
+    let total_res = (2 * n_res_side) + 2 in
     let n_groups = Array.length ur.groups in
     (* Hoist potential scattering and per-group energy/temperature invariants outside the
        ladder loop. Use a bitmask for l < 62 instead of allocating a Hashtbl. *)
@@ -204,6 +290,8 @@ let generate_table
     let mutable seen_l_extra : int list = [] in
     let mutable pot_el = 0.0 in
     let grp_four_pi_gj = Array.make n_groups 0.0 in
+    let grp_two_sin_sq_phi = Array.make n_groups 0.0 in
+    let grp_sin_2phi = Array.make n_groups 0.0 in
     let grp_doppler = Array.make n_groups 0.0 in
     let grp_d_ev = Array.make n_groups 0.0 in
     let grp_gn_base = Array.make n_groups 0.0 in
@@ -220,6 +308,13 @@ let generate_table
       let awri = if grp.awri > 0.0 then grp.awri else 238.0 in
       let k_e = Mf2_resonance.wave_number awri energy_ev in
       let pi_over_k2 = if k_e > 0.0 then pi /. (k_e *. k_e) else 0.0 in
+      let a_sc = Mf2_resonance.effective_radius awri ur.ap_1e12cm in
+      let phi =
+        match Mf2_resonance.phase_shift grp.l (k_e *. a_sc) with
+        | Ok p -> p
+        | Error _ -> k_e *. a_sc
+      in
+      let sp = sin phi in
       let l_seen =
         if grp.l >= 0 && grp.l < 62
         then seen_l_mask land (1 lsl grp.l) <> 0
@@ -230,15 +325,10 @@ let generate_table
         if grp.l >= 0 && grp.l < 62
         then seen_l_mask <- seen_l_mask lor (1 lsl grp.l)
         else seen_l_extra <- grp.l :: seen_l_extra;
-        let a_sc = Mf2_resonance.effective_radius awri ur.ap_1e12cm in
-        let phi =
-          match Mf2_resonance.phase_shift grp.l (k_e *. a_sc) with
-          | Ok p -> p
-          | Error _ -> k_e *. a_sc
-        in
-        let sp = sin phi in
         pot_el
         <- pot_el +. (float_of_int ((2 * grp.l) + 1) *. 4.0 *. pi_over_k2 *. sp *. sp));
+      grp_two_sin_sq_phi.(g_idx) <- 2.0 *. sp *. sp;
+      grp_sin_2phi.(g_idx) <- sin (2.0 *. phi);
       match interp_urr_group grp energy_ev with
       | None -> ()
       | Some pt ->
@@ -277,9 +367,10 @@ let generate_table
     let seed_base_u = I64.of_int64 cfg.seed_base in
     let energy_u = F.of_float energy_ev in
     let pot_el_u = F.of_float pot_el in
-    for l_idx = 0 to n_lad - 1 do
+    let n_res_side_u = F.of_float (float_of_int n_res_side) in
+    for s_idx = 0 to n_samp - 1 do
       let seed =
-        derive_ladder_seed_u ~base:seed_base_u ~zai ~temp_idx ~e_idx ~ladder_idx:l_idx
+        derive_ladder_seed_u ~base:seed_base_u ~zai ~temp_idx ~e_idx ~ladder_idx:s_idx
       in
       let mutable c_cur = #0L in
       let mutable s_el = pot_el_u in
@@ -291,6 +382,8 @@ let generate_table
         then (
           let d_ev = F.of_float d_ev_f in
           let four_pi_gj = F.of_float grp_four_pi_gj.(g_idx) in
+          let two_sin_sq_phi = F.of_float grp_two_sin_sq_phi.(g_idx) in
+          let sin_2phi = F.of_float grp_sin_2phi.(g_idx) in
           let doppler_f = grp_doppler.(g_idx) in
           let doppler_delta = F.of_float doppler_f in
           let gn_base = F.of_float grp_gn_base.(g_idx) in
@@ -303,59 +396,61 @@ let generate_table
           let kx = grp_kx.(g_idx) in
           let u0 = uniform_draw_u seed c_cur in
           c_cur <- I64.add c_cur #1L;
-          let mutable e_pos = F.add energy_u (F.mul u0 d_ev) in
-          for side = 0 to 1 do
-            let sign = if side = 0 then #1.0 else -#1.0 in
-            if side = 1 then e_pos <- F.sub energy_u (F.mul (F.sub #1.0 u0) d_ev);
-            for _ = 0 to n_res_side - 1 do
-              let #(gn, c1) = draw_chi2_k_u seed c_cur kn gn_base in
-              let #(gg, c2) =
-                if kg <= 0 || F.to_float gg_mean <= 0.0
-                then #(gg_mean, c1)
-                else draw_chi2_k_u seed c1 kg gg_mean
+          let mutable e_pos = F.sub energy_u (F.mul (F.add n_res_side_u u0) d_ev) in
+          for _ = 0 to total_res - 1 do
+            let #(gn, c1) = draw_chi2_k_u seed c_cur kn gn_base in
+            let #(gg, c2) =
+              if kg <= 0 || F.to_float gg_mean <= 0.0
+              then #(gg_mean, c1)
+              else draw_chi2_k_u seed c1 kg gg_mean
+            in
+            let #(gf, c3) =
+              if kf <= 0 || F.to_float gf_mean <= 0.0
+              then #(gf_mean, c2)
+              else draw_chi2_k_u seed c2 kf gf_mean
+            in
+            let #(gx, c4) =
+              if kx <= 0 || F.to_float gx_mean <= 0.0
+              then #(gx_mean, c3)
+              else draw_chi2_k_u seed c3 kx gx_mean
+            in
+            c_cur <- c4;
+            let gt = F.add (F.add gn gg) (F.add gf gx) in
+            if F.to_float gt > 0.0
+            then (
+              let inv_gt = F.div #1.0 gt in
+              let x = F.mul (F.mul #2.0 (F.sub energy_u e_pos)) inv_gt in
+              let xi = if doppler_f > 0.0 then F.div gt doppler_delta else #0.0 in
+              let #(psi, chi) = voigt_psi_chi_u xi x in
+              let pref = F.mul (F.mul four_pi_gj gn) inv_gt in
+              let el_term =
+                F.add
+                  (F.mul (F.sub (F.mul gn inv_gt) two_sin_sq_phi) psi)
+                  (F.mul sin_2phi chi)
               in
-              let #(gf, c3) =
-                if kf <= 0 || F.to_float gf_mean <= 0.0
-                then #(gf_mean, c2)
-                else draw_chi2_k_u seed c2 kf gf_mean
-              in
-              let #(gx, c4) =
-                if kx <= 0 || F.to_float gx_mean <= 0.0
-                then #(gx_mean, c3)
-                else draw_chi2_k_u seed c3 kx gx_mean
-              in
-              c_cur <- c4;
-              let gt = F.add (F.add gn gg) (F.add gf gx) in
-              if F.to_float gt > 0.0
-              then (
-                let x = F.div (F.mul #2.0 (F.sub energy_u e_pos)) gt in
-                let xi = if doppler_f > 0.0 then F.div gt doppler_delta else #0.0 in
-                let psi = voigt_psi_u xi x in
-                let peak_scale = F.mul (F.div (F.mul four_pi_gj gn) (F.mul gt gt)) psi in
-                s_el <- F.add s_el (F.mul peak_scale gn);
-                s_cap <- F.add s_cap (F.mul peak_scale gg);
-                s_fis <- F.add s_fis (F.mul peak_scale gf));
-              let u = uniform_draw_u seed c_cur in
-              c_cur <- I64.add c_cur #1L;
-              e_pos <- F.add e_pos (F.mul sign (wigner_spacing_u d_ev u))
-            done
+              s_el <- F.add s_el (F.mul pref el_term);
+              s_cap <- F.add s_cap (F.mul (F.mul pref (F.mul gg inv_gt)) psi);
+              s_fis <- F.add s_fis (F.mul (F.mul pref (F.mul gf inv_gt)) psi));
+            let u = uniform_draw_u seed c_cur in
+            c_cur <- I64.add c_cur #1L;
+            e_pos <- F.add e_pos (wigner_spacing_u d_ev u)
           done)
       done;
       let el = F.max #0.0 s_el in
       let fis = F.max #0.0 s_fis in
       let cap = F.max #0.0 s_cap in
-      s_tot.(l_idx) <- F.to_float (F.add (F.add el fis) cap);
-      s_el_arr.(l_idx) <- F.to_float el;
-      s_fis_arr.(l_idx) <- F.to_float fis;
-      s_cap_arr.(l_idx) <- F.to_float cap
+      s_tot.(s_idx) <- F.to_float (F.add (F.add el fis) cap);
+      s_el_arr.(s_idx) <- F.to_float el;
+      s_fis_arr.(s_idx) <- F.to_float fis;
+      s_cap_arr.(s_idx) <- F.to_float cap
     done;
-    let order = Array.init n_lad (fun i -> i) in
+    let order = Array.init n_samp (fun i -> i) in
     Array.sort (fun i j -> Float.compare s_tot.(i) s_tot.(j)) order;
-    let n_bins = min cfg.n_bins n_lad in
+    let n_bins = min cfg.n_bins n_samp in
     let bands =
       Array.init n_bins (fun b ->
-        let lo = b * n_lad / n_bins in
-        let hi = (b + 1) * n_lad / n_bins in
+        let lo = b * n_samp / n_bins in
+        let hi = (b + 1) * n_samp / n_bins in
         let cnt = hi - lo in
         let mutable acc_el = #0.0 in
         let mutable acc_fis = #0.0 in
@@ -373,7 +468,7 @@ let generate_table
         let fis = F.mul acc_fis inv_cnt in
         let cap = F.mul acc_cap inv_cnt in
         let tot = F.add (F.add ela fis) cap in
-        let prob = float_of_int cnt /. float_of_int n_lad in
+        let prob = float_of_int cnt /. float_of_int n_samp in
         { Njoy_pipeline.prob
         ; tot_b = Units.barn (F.to_float tot)
         ; ela_b = Units.barn (F.to_float ela)

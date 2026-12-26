@@ -433,6 +433,8 @@ if [[ "${NO_NJOY}" -eq 1 ]]; then
   "mean_chord_cm": [0.60, 0.60, 1.12, 0.72, 1.40, 3.00, 1.40, 0.85, 2.50, 3.00],
   "dancoff": [0.30, 0.30, 0.22, 0.28, 0.15, 0.05, 0.15, 0.20, 0.10, 0.05],
   "legendre_order_max": 3,
+  "temperature_grid_k": [293.6, 600.0, 900.0, 1200.0, 1500.0, 1800.0, 2500.0],
+  "sigma0_grid_b": [1.0e10, 1.0e4, 1.0e3, 3.0e2, 1.0e2, 3.0e1, 1.0e1, 1.0],
   "endf_files": [$(json_list "${ENDF_JSON_LIST[@]}")],
   "with_covariances": ${WITH_COV_JSON}
 }

@@ -1183,6 +1183,257 @@ let test_groupr_upscatter_p1_mf6_chi_fixes () =
   Alcotest.(check (float 1e-9)) "LF=1 clamps high e_in" 0.1 v_hi_clamp
 ;;
 
+let test_groupr_v4_parity_physics_fixes () =
+  let zai =
+    match Nuclide_id.make ~z:92 ~a:238 ~isomer:0 with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Atome_error.Nuclide_id.to_string e)
+  in
+  let p = Njoy_pipeline.default_iwt4_params in
+  (* 1. solve_slowing_down_flux constant-scattering identity (1/E) & thermal continuity. *)
+  let n_pts = 400 in
+  let e_lo_sd = 1.0e-4 in
+  let e_hi_sd = 5000.0 in
+  let es_sd =
+    Array.init n_pts (fun i ->
+      e_lo_sd *. ((e_hi_sd /. e_lo_sd) ** (float_of_int i /. float_of_int (n_pts - 1))))
+  in
+  let tot_sd = Array.make n_pts 10.0 in
+  let el_sd = Array.make n_pts 10.0 in
+  let s0_sd = 100.0 in
+  let phi_sd =
+    Groupr.solve_slowing_down_flux
+      ~awr:237.0
+      ~sigma0_b:s0_sd
+      ~fehi_ev:4000.0
+      ~sigpot_b:10.0
+      ~iwt4:p
+      ~energies_ev:es_sd
+      ~sigma_tot_b:tot_sd
+      ~sigma_el_b:el_sd
+  in
+  let eb = Units.to_float p.eb_ev in
+  for i = 0 to n_pts - 1 do
+    let e = es_sd.(i) in
+    let w_e = Groupr.eval_iwt4 p e in
+    if e >= 1.0 && e <= 4000.0
+    then (
+      let rel = abs_float (phi_sd.(i) -. w_e) /. w_e in
+      Alcotest.(check bool)
+        (Printf.sprintf "1/E identity at E=%.3f eV (rel=%.4f)" e rel)
+        true
+        (rel < 0.01))
+    else if e < eb
+    then (
+      let expect = w_e *. (s0_sd /. (10.0 +. s0_sd)) in
+      let rel = abs_float (phi_sd.(i) -. expect) /. expect in
+      Alcotest.(check bool)
+        (Printf.sprintf "thermal continuity at E=%.4e eV (rel=%.4f)" e rel)
+        true
+        (rel < 0.01))
+  done;
+  (* 2. Purr small-xi Voigt accuracy at E = 40 keV, T = 900 K. *)
+  let pt : Mf2_resonance.urr_energy_point =
+    { energy_ev = Units.ev 4.0e4
+    ; d_ev = 20.0
+    ; gx_ev = 0.0
+    ; gn_ev = 2.0e-3
+    ; gg_ev = 23.0e-3
+    ; gf_ev = 0.0
+    }
+  in
+  let grp : Mf2_resonance.urr_j_group =
+    { l = 0
+    ; aj = 0.5
+    ; awri = 237.0
+    ; amux = 0.0
+    ; amun = 1.0
+    ; amug = 0.0
+    ; amuf = 0.0
+    ; interp = Endf_tab.Lin_lin
+    ; points = [| pt |]
+    }
+  in
+  let ur : Mf2_resonance.unresolved_range =
+    { e_lo_ev = Units.ev 2.0e4
+    ; e_hi_ev = Units.ev 1.0e5
+    ; lrf = 2
+    ; lssf = 0
+    ; spin = 0.0
+    ; ap_1e12cm = 0.94
+    ; points = [| pt |]
+    ; groups = [| grp |]
+    }
+  in
+  let purr_cfg = Njoy_pipeline.default_purr_config in
+  (match
+     ( Purr.generate_table
+         ~zai
+         ~temp_idx:0
+         ~e_idx:0
+         ~temp_k:900.0
+         ~energy_ev:4.0e4
+         ~cfg:purr_cfg
+         ur
+     , Purr.generate_table
+         ~zai
+         ~temp_idx:0
+         ~e_idx:0
+         ~temp_k:900.0
+         ~energy_ev:4.0e4
+         ~cfg:purr_cfg
+         ur )
+   with
+   | Error e, _ | _, Error e -> Alcotest.fail (Atome_error.Purr.to_string e)
+   | Ok t1, Ok t2 ->
+     let _, _, _, cap_100 = Purr.bondarenko_shielded t1 ~sigma0_b:100.0 in
+     let _, _, _, cap_inf = Purr.bondarenko_shielded t1 ~sigma0_b:1.0e10 in
+     let _, _, _, cap_100_2 = Purr.bondarenko_shielded t2 ~sigma0_b:100.0 in
+     Alcotest.(check (float 0.0)) "Purr deterministic cap_100" cap_100 cap_100_2;
+     let f_cap = cap_100 /. cap_inf in
+     Alcotest.(check bool)
+       (Printf.sprintf "Purr small-xi f_cap=%.4f in (0.85, 1.0)" f_cap)
+       true
+       (f_cap > 0.85 && f_cap < 1.0));
+  (* 3. Madland-Nix LF=12 exact normalization and mean energy. *)
+  let mk_tab1_const lo hi y : Endf_tab.tab1 =
+    { Endf_tab.c1 = 0.0
+    ; c2 = 0.0
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+    ; x = [| lo; hi |]
+    ; y = [| y; y |]
+    }
+  in
+  let mn_sec : Mf5_energy.mf5_section =
+    { mt = 18
+    ; subsections =
+        [| { lf = 12
+           ; p_e = mk_tab1_const 0.0 2.0e7 1.0
+           ; law =
+               Mf5_energy.Madland_nix_lf12
+                 { efl = 0.5e6; efh = 0.5e6; tm = mk_tab1_const 0.0 2.0e7 1.0e6 }
+           }
+        |]
+    }
+  in
+  let n_int = 6000 in
+  let e_max_mn = 3.0e7 in
+  let de_mn = e_max_mn /. float_of_int n_int in
+  let mutable mn_norm = 0.0 in
+  let mutable mn_eavg = 0.0 in
+  for k = 0 to n_int - 1 do
+    let e = (float_of_int k +. 0.5) *. de_mn in
+    let v = Mf5_energy.eval_spectrum mn_sec ~e_in_ev:1.0e6 ~e_out_ev:e in
+    mn_norm <- mn_norm +. (v *. de_mn);
+    mn_eavg <- mn_eavg +. (e *. v *. de_mn)
+  done;
+  let mean_mev = mn_eavg /. mn_norm *. 1.0e-6 in
+  Alcotest.(check (float 1e-3)) "Madland-Nix normalization == 1.0" 1.0 mn_norm;
+  Alcotest.(check (float 5e-3))
+    "Madland-Nix mean energy == 1.8333 MeV"
+    (0.5 +. (4.0 /. 3.0))
+    mean_mev;
+  (* 4. Heavy-nucleus narrow elastic downscatter (U-238 g=11 analog). *)
+  let b_u238 = [| 67379.0; 40868.0; 24788.0 |] in
+  let el_u238 : Reconr.pointwise_xs =
+    { energies_ev = [| 24788.0; 67379.0 |]; sigma_b = [| 12.0; 12.0 |] }
+  in
+  let csr_u238 =
+    Groupr.elastic_transfer_csr
+      ~awr:237.0
+      ~max_l:1
+      ~bounds_ev:b_u238
+      ~flux:[| 1.0; 1.0 |]
+      ~sigma_el:el_u238
+      ~mf4_el:None
+      ()
+  in
+  let p0_u = csr_u238.(0) in
+  let mutable ds_01 = 0.0 in
+  for k = p0_u.indptr.(1) to p0_u.indptr.(2) - 1 do
+    if p0_u.indices.(k) = 0 then ds_01 <- ds_01 +. p0_u.values.(k)
+  done;
+  let a = 237.0 in
+  let alpha = ((a -. 1.0) /. (a +. 1.0)) ** 2.0 in
+  let analytic_01 =
+    12.0
+    /. log (67379.0 /. 40868.0)
+    *. ((1.0 -. alpha +. (alpha *. log alpha)) /. (1.0 -. alpha))
+  in
+  let rel_01 = abs_float (ds_01 -. analytic_01) /. analytic_01 in
+  Alcotest.(check bool)
+    (Printf.sprintf
+       "U-238 g=11 elastic 0->1=%.5f vs analytic=%.5f (rel=%.4f)"
+       ds_01
+       analytic_01
+       rel_01)
+    true
+    (rel_01 < 0.05);
+  (* 5. LSSF=0 URR elastic populates scatter_l[1]. *)
+  let mk_urr_tbl e_ev =
+    { Njoy_pipeline.energy_ev = Units.ev e_ev
+    ; bands =
+        [| { prob = 0.5
+           ; tot_b = Units.barn 12.0
+           ; ela_b = Units.barn 10.0
+           ; fis_b = Units.barn 0.0
+           ; cap_b = Units.barn 2.0
+           }
+         ; { prob = 0.5
+           ; tot_b = Units.barn 20.0
+           ; ela_b = Units.barn 15.0
+           ; fis_b = Units.barn 0.0
+           ; cap_b = Units.barn 5.0
+           }
+        |]
+    }
+  in
+  let es_l0 = [| 2.0e4; 8.0e4 |] in
+  let xs_l0 : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_l0; sigma_b = [| 0.0; 0.0 |] }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_l0; sigma_b = [| 0.0; 0.0 |] }
+    ; capture = { energies_ev = es_l0; sigma_b = [| 0.0; 0.0 |] }
+    ; fission = { energies_ev = es_l0; sigma_b = [| 0.0; 0.0 |] }
+    ; other = { energies_ev = es_l0; sigma_b = [| 0.0; 0.0 |] }
+    }
+  in
+  let cfg_l0 : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array [| 6.0e4; 3.0e4 |]
+    ; legendre_order_max = 1
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic p
+    ; temps_k = [| Units.kelvin 900.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10; 100.0 |]
+    }
+  in
+  let ni_l0 : Groupr.nuclide_inputs =
+    { zai
+    ; awr = 237.0
+    ; temps =
+        [| { temp_k = Units.kelvin 900.0
+           ; xs = xs_l0
+           ; urr_tables = [| mk_urr_tbl 2.0e4; mk_urr_tbl 8.0e4 |]
+           }
+        |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  match Groupr.collapse_nuclide ~urr_lssf:0 ~cfg:cfg_l0 ni_l0 with
+  | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+  | Ok gn ->
+    let s1 = gn.scatter_l.(1) in
+    let has_nz = Array.exists (fun v -> abs_float v > 0.0) s1.values in
+    Alcotest.(check bool) "LSSF=0 URR elastic populates scatter_l[1]" true has_nz
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -1210,5 +1461,9 @@ let suite =
       "groupr_upscatter_p1_mf6_chi_fixes"
       `Quick
       test_groupr_upscatter_p1_mf6_chi_fixes
+  ; Alcotest.test_case
+      "groupr_v4_parity_physics_fixes"
+      `Quick
+      test_groupr_v4_parity_physics_fixes
   ]
 ;;

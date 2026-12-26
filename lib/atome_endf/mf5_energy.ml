@@ -108,6 +108,48 @@ let eval_tab2_clamped (tab2 : Endf_tab.tab2) ~e_in ~e_out =
       Float.max 0.0 res)
 ;;
 
+let erfc_pos (x : float) : float =
+  let t = 1.0 /. (1.0 +. (0.3275911 *. x)) in
+  let poly =
+    t
+    *. (0.254829592
+        +. (t
+            *. (-0.284496736
+                +. (t *. (1.421413741 +. (t *. (-1.453152027 +. (t *. 1.061405429))))))))
+  in
+  poly *. exp (-.(x *. x))
+;;
+
+(** Computes [u^(3/2) * E_1(u)] without overflow/underflow via Abramowitz & Stegun
+    §§5.1.53, 5.1.56. *)
+let u32_e1 (u : float) : float =
+  if u <= 1e-15 || u > 700.0
+  then 0.0
+  else if u <= 1.0
+  then (
+    let e1 =
+      -.log u
+      -. 0.57721566
+      +. (u
+          *. (0.99999193
+              +. (u
+                  *. (-0.24991055
+                      +. (u *. (0.05519968 +. (u *. (-0.00976004 +. (u *. 0.00107857)))))
+                     ))))
+    in
+    u *. sqrt u *. e1)
+  else (
+    let num =
+      0.2677737343
+      +. (u *. (8.6347608925 +. (u *. (18.0590169730 +. (u *. (8.5733287401 +. u))))))
+    in
+    let den =
+      3.9584969228
+      +. (u *. (21.0996530827 +. (u *. (25.6329561486 +. (u *. (9.5733223454 +. u))))))
+    in
+    sqrt u *. exp (-.u) *. (num /. den))
+;;
+
 let eval_law (law : energy_law) ~e_in ~e_out =
   if e_out < 0.0
   then 0.0
@@ -148,15 +190,25 @@ let eval_law (law : energy_law) ~e_in ~e_out =
       then 0.0
       else (
         let sqrt_eo = sqrt e_out in
-        let inv_t = 1.0 /. t in
+        let sqrt_t = sqrt t in
+        let sqrt_inv_t = 1.0 /. sqrt_t in
+        let sqrt_pi_half = 0.88622692545275801 in
         let g ef =
           let a = sqrt ef in
           if a <= 0.0
           then 0.0
           else (
-            let d1 = sqrt_eo -. a in
-            let d2 = sqrt_eo +. a in
-            0.5 *. (exp (-.d1 *. d1 *. inv_t) -. exp (-.d2 *. d2 *. inv_t)) /. (a *. t))
+            let s1 = abs_float (sqrt_eo -. a) *. sqrt_inv_t in
+            let s2 = (sqrt_eo +. a) *. sqrt_inv_t in
+            let u1 = s1 *. s1 in
+            let u2 = s2 *. s2 in
+            let e_term = u32_e1 u2 -. u32_e1 u1 in
+            let g_term =
+              (sqrt_pi_half *. (erfc_pos s1 -. erfc_pos s2))
+              +. (s1 *. exp (-.u1))
+              -. (s2 *. exp (-.u2))
+            in
+            Float.max 0.0 ((e_term +. g_term) /. (3.0 *. a *. sqrt_t)))
         in
         Float.max 0.0 (0.5 *. (g efl +. g efh))))
 ;;
