@@ -226,6 +226,9 @@ let find_group (bounds_ev : float array) (e : float) : int option =
     loop 0 g)
 ;;
 
+let gl2_a = 0.5 *. (1.0 -. 0.57735026918962576)
+let gl2_b = 0.5 *. (1.0 +. 0.57735026918962576)
+
 let gl4_x : float iarray =
   [: -0.86113631159405257
    ; -0.33998104358485626
@@ -398,7 +401,7 @@ let transfer_moments
         if n > 0 then prod.yield.y.(n - 1) else 1.0
     in
     (match prod.data with
-     | Continuum_law1 { lang; entries; _ } when Array.length entries > 0 ->
+     | Continuum_law1 { lang; lep; entries } when Array.length entries > 0 ->
        let ne = Array.length entries in
        let lo, hi, frac =
          if ne = 1 || e_in_ev <= entries.(0).e_in_ev
@@ -424,90 +427,263 @@ let transfer_moments
            Array.fill tmp 0 (n_l * g) 0.0;
            let nep = Array.length en.e_out_ev in
            let mutable sum0 = 0.0 in
-           for j = 0 to nep - 1 do
+           let add_point_cm ~e_in_ev ~e_out ~w ~r ~a_km =
+             let v_cm = sqrt (Float.max 0.0 e_in_ev) /. (awr +. 1.0) in
+             let v_out = sqrt (Float.max 0.0 e_out) in
+             let mutable s_loc = 0.0 in
+             for im = 0 to 3 do
+               let mu_cm = Iarray.get gl4_x im in
+               let w_mu = Iarray.get gl4_w im in
+               let p_mu = kalbach_pdf ~a:a_km ~r ~mu:mu_cm in
+               let e_lab =
+                 Float.max 0.0 (e_out +. (v_cm *. v_cm) +. (2.0 *. mu_cm *. v_out *. v_cm))
+               in
+               let mu_lab =
+                 if e_lab > 0.0
+                 then
+                   Float.max
+                     (-1.0)
+                     (Float.min 1.0 (((v_out *. mu_cm) +. v_cm) /. sqrt e_lab))
+                 else 0.0
+               in
+               let w_pt = w *. w_mu *. p_mu in
+               match find_group bounds_ev e_lab with
+               | None -> ()
+               | Some dst ->
+                 tmp.(dst) <- tmp.(dst) +. w_pt;
+                 s_loc <- s_loc +. w_pt;
+                 for l = 1 to max_l do
+                   tmp.((l * g) + dst)
+                   <- tmp.((l * g) + dst) +. (w_pt *. legendre_p l mu_lab)
+                 done
+             done;
+             s_loc
+           in
+           let km_r_of bc =
+             if Array.length bc >= 2 then Float.max 0.0 (Float.min 1.0 bc.(1)) else 0.0
+           in
+           let km_a_of ~e_out bc =
+             if Array.length bc >= 3 && bc.(2) > 0.0
+             then bc.(2)
+             else if a_f > 0.0
+             then kalbach_slope_a ~e_in_ev:en.e_in_ev ~e_out_ev:e_out ~z:z_f ~a:a_f
+             else 0.0
+           in
+           let is_cm_km = lang = 2 && (not sec.frame_lab) && awr > 0.0 in
+           let is_hist = lep = 1 in
+           let nd_start = min nep (max 0 en.nd) in
+           (* 1. Discrete lines (ENDF-6 MF=6 LAW=1 ND > 0): probabilities directly. *)
+           for j = 0 to nd_start - 1 do
              let e_out = en.e_out_ev.(j) in
              let bc = en.b_coeffs.(j) in
-             let f0 = if Array.length bc > 0 then Float.max 0.0 bc.(0) else 0.0 in
-             let de =
-               if nep <= 1
-               then 1.0
-               else if j = 0
-               then 0.5 *. (en.e_out_ev.(1) -. en.e_out_ev.(0))
-               else if j = nep - 1
-               then 0.5 *. (en.e_out_ev.(nep - 1) -. en.e_out_ev.(nep - 2))
-               else 0.5 *. (en.e_out_ev.(j + 1) -. en.e_out_ev.(j - 1))
-             in
-             let w = f0 *. de in
-             if lang = 2
-             then (
-               let r =
-                 if Array.length bc >= 2
-                 then Float.max 0.0 (Float.min 1.0 bc.(1))
-                 else 0.0
-               in
-               let a_km =
-                 if Array.length bc >= 3 && bc.(2) > 0.0
-                 then bc.(2)
-                 else if a_f > 0.0
-                 then kalbach_slope_a ~e_in_ev:en.e_in_ev ~e_out_ev:e_out ~z:z_f ~a:a_f
-                 else 0.0
-               in
-               if sec.frame_lab || awr <= 0.0
+             let w = if Array.length bc > 0 then Float.max 0.0 bc.(0) else 0.0 in
+             if w > 0.0
+             then
+               if lang = 2
                then (
+                 let r = km_r_of bc in
+                 let a_km = km_a_of ~e_out bc in
+                 if is_cm_km
+                 then sum0 <- sum0 +. add_point_cm ~e_in_ev:en.e_in_ev ~e_out ~w ~r ~a_km
+                 else (
+                   match find_group bounds_ev e_out with
+                   | None -> ()
+                   | Some dst ->
+                     tmp.(dst) <- tmp.(dst) +. w;
+                     sum0 <- sum0 +. w;
+                     if max_l >= 1
+                     then (
+                       let mom = kalbach_moments ~a:a_km ~r ~max_l in
+                       for l = 1 to max_l do
+                         tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom.(l))
+                       done)))
+               else (
                  match find_group bounds_ev e_out with
                  | None -> ()
                  | Some dst ->
                    tmp.(dst) <- tmp.(dst) +. w;
                    sum0 <- sum0 +. w;
-                   if max_l >= 1
-                   then (
-                     let mom = kalbach_moments ~a:a_km ~r ~max_l in
-                     for l = 1 to max_l do
-                       tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom.(l))
-                     done))
-               else (
-                 let v_cm = sqrt (Float.max 0.0 en.e_in_ev) /. (awr +. 1.0) in
-                 let v_out = sqrt (Float.max 0.0 e_out) in
-                 for im = 0 to 3 do
-                   let mu_cm = Iarray.get gl4_x im in
-                   let w_mu = Iarray.get gl4_w im in
-                   let p_mu = kalbach_pdf ~a:a_km ~r ~mu:mu_cm in
-                   let e_lab =
-                     Float.max
-                       0.0
-                       (e_out +. (v_cm *. v_cm) +. (2.0 *. mu_cm *. v_out *. v_cm))
-                   in
-                   let mu_lab =
-                     if e_lab > 0.0
-                     then
-                       Float.max
-                         (-1.0)
-                         (Float.min 1.0 (((v_out *. mu_cm) +. v_cm) /. sqrt e_lab))
-                     else 0.0
-                   in
-                   let w_pt = w *. w_mu *. p_mu in
-                   match find_group bounds_ev e_lab with
+                   if lang = 1
+                   then
+                     for l = 1 to min (max 0 max_l) (Array.length bc - 1) do
+                       tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. bc.(l)
+                     done)
+           done;
+           (* 2. Continuum segments [e_out.(j), e_out.(j+1)] split at group bounds. *)
+           let n_cont = nep - nd_start in
+           if n_cont = 1
+           then (
+             let j = nd_start in
+             let e_out = en.e_out_ev.(j) in
+             let bc = en.b_coeffs.(j) in
+             let w = if Array.length bc > 0 then Float.max 0.0 bc.(0) else 0.0 in
+             if w > 0.0
+             then
+               if lang = 2
+               then (
+                 let r = km_r_of bc in
+                 let a_km = km_a_of ~e_out bc in
+                 if is_cm_km
+                 then sum0 <- sum0 +. add_point_cm ~e_in_ev:en.e_in_ev ~e_out ~w ~r ~a_km
+                 else (
+                   match find_group bounds_ev e_out with
                    | None -> ()
                    | Some dst ->
-                     tmp.(dst) <- tmp.(dst) +. w_pt;
-                     sum0 <- sum0 +. w_pt;
-                     for l = 1 to max_l do
-                       tmp.((l * g) + dst)
-                       <- tmp.((l * g) + dst) +. (w_pt *. legendre_p l mu_lab)
-                     done
-                 done))
-             else (
-               match find_group bounds_ev e_out with
-               | None -> ()
-               | Some dst ->
-                 tmp.(dst) <- tmp.(dst) +. w;
-                 sum0 <- sum0 +. w;
-                 if lang = 1
-                 then
-                   for l = 1 to min (max 0 max_l) (Array.length bc - 1) do
-                     tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (bc.(l) *. de)
-                   done)
-           done;
+                     tmp.(dst) <- tmp.(dst) +. w;
+                     sum0 <- sum0 +. w;
+                     if max_l >= 1
+                     then (
+                       let mom = kalbach_moments ~a:a_km ~r ~max_l in
+                       for l = 1 to max_l do
+                         tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. (w *. mom.(l))
+                       done)))
+               else (
+                 match find_group bounds_ev e_out with
+                 | None -> ()
+                 | Some dst ->
+                   tmp.(dst) <- tmp.(dst) +. w;
+                   sum0 <- sum0 +. w;
+                   if lang = 1
+                   then
+                     for l = 1 to min (max 0 max_l) (Array.length bc - 1) do
+                       tmp.((l * g) + dst) <- tmp.((l * g) + dst) +. bc.(l)
+                     done))
+           else if n_cont >= 2
+           then (
+             let mutable b_cur = g - 1 in
+             for j = nd_start to nep - 2 do
+               let e0 = en.e_out_ev.(j) in
+               let e1 = en.e_out_ev.(j + 1) in
+               if e1 > e0
+               then (
+                 let bc0 = en.b_coeffs.(j) in
+                 let bc1 = en.b_coeffs.(j + 1) in
+                 let len0 = Array.length bc0 in
+                 let len1 = Array.length bc1 in
+                 let f0_0 = if len0 > 0 then Float.max 0.0 bc0.(0) else 0.0 in
+                 let f0_1 = if len1 > 0 then Float.max 0.0 bc1.(0) else 0.0 in
+                 let inv_de = 1.0 /. (e1 -. e0) in
+                 while b_cur > 0 && bounds_ev.(b_cur) <= e0 do
+                   b_cur <- b_cur - 1
+                 done;
+                 let mutable sa = e0 in
+                 let mutable bi = b_cur in
+                 while sa < e1 do
+                   let sb =
+                     if bi >= 0 && bi < g && bounds_ev.(bi) > sa && bounds_ev.(bi) < e1
+                     then bounds_ev.(bi)
+                     else e1
+                   in
+                   if sb > sa
+                   then
+                     if is_cm_km
+                     then (
+                       let step = 0.25 *. Float.max 1.0e4 sa in
+                       let span = sb -. sa in
+                       let n_sub =
+                         if span > step
+                         then min 4 (max 1 (int_of_float (ceil (span /. step))))
+                         else 1
+                       in
+                       let h_sub = span /. float_of_int n_sub in
+                       let r0 = km_r_of bc0 in
+                       let r1 = km_r_of bc1 in
+                       let has_a0 = len0 >= 3 && bc0.(2) > 0.0 in
+                       let has_a1 = len1 >= 3 && bc1.(2) > 0.0 in
+                       for s_i = 0 to n_sub - 1 do
+                         let u0 = sa +. (float_of_int s_i *. h_sub) in
+                         let u1 = if s_i = n_sub - 1 then sb else u0 +. h_sub in
+                         let du = u1 -. u0 in
+                         if du > 0.0
+                         then (
+                           let wq = 0.5 *. du in
+                           for q = 0 to 1 do
+                             let e_q = u0 +. ((if q = 0 then gl2_a else gl2_b) *. du) in
+                             let t = if is_hist then 0.0 else (e_q -. e0) *. inv_de in
+                             let f_q = f0_0 +. (t *. (f0_1 -. f0_0)) in
+                             let w_q = wq *. f_q in
+                             if w_q > 0.0
+                             then (
+                               let r_q = r0 +. (t *. (r1 -. r0)) in
+                               let a_q =
+                                 if has_a0 && has_a1
+                                 then bc0.(2) +. (t *. (bc1.(2) -. bc0.(2)))
+                                 else if has_a0 && is_hist
+                                 then bc0.(2)
+                                 else if a_f > 0.0
+                                 then
+                                   kalbach_slope_a
+                                     ~e_in_ev:en.e_in_ev
+                                     ~e_out_ev:e_q
+                                     ~z:z_f
+                                     ~a:a_f
+                                 else 0.0
+                               in
+                               sum0
+                               <- sum0
+                                  +. add_point_cm
+                                       ~e_in_ev:en.e_in_ev
+                                       ~e_out:e_q
+                                       ~w:w_q
+                                       ~r:r_q
+                                       ~a_km:a_q)
+                           done)
+                       done)
+                     else (
+                       let em = 0.5 *. (sa +. sb) in
+                       match find_group bounds_ev em with
+                       | None -> ()
+                       | Some dst ->
+                         let ta = if is_hist then 0.0 else (sa -. e0) *. inv_de in
+                         let tb = if is_hist then 0.0 else (sb -. e0) *. inv_de in
+                         let fa = f0_0 +. (ta *. (f0_1 -. f0_0)) in
+                         let fb = f0_0 +. (tb *. (f0_1 -. f0_0)) in
+                         let d_seg = sb -. sa in
+                         let w_seg = 0.5 *. (fa +. fb) *. d_seg in
+                         if w_seg > 0.0
+                         then (
+                           tmp.(dst) <- tmp.(dst) +. w_seg;
+                           sum0 <- sum0 +. w_seg;
+                           if lang = 2 && max_l >= 1
+                           then (
+                             let tm = if is_hist then 0.0 else (em -. e0) *. inv_de in
+                             let r0 = km_r_of bc0 in
+                             let r1 = km_r_of bc1 in
+                             let r_m = r0 +. (tm *. (r1 -. r0)) in
+                             let a_m =
+                               if len0 >= 3 && bc0.(2) > 0.0 && len1 >= 3 && bc1.(2) > 0.0
+                               then bc0.(2) +. (tm *. (bc1.(2) -. bc0.(2)))
+                               else if len0 >= 3 && bc0.(2) > 0.0 && is_hist
+                               then bc0.(2)
+                               else if a_f > 0.0
+                               then
+                                 kalbach_slope_a
+                                   ~e_in_ev:en.e_in_ev
+                                   ~e_out_ev:em
+                                   ~z:z_f
+                                   ~a:a_f
+                               else 0.0
+                             in
+                             let mom = kalbach_moments ~a:a_m ~r:r_m ~max_l in
+                             for l = 1 to max_l do
+                               tmp.((l * g) + dst)
+                               <- tmp.((l * g) + dst) +. (w_seg *. mom.(l))
+                             done)
+                           else if lang = 1
+                           then (
+                             let l_hi = min (max 0 max_l) (max len0 len1 - 1) in
+                             for l = 1 to l_hi do
+                               let b0 = if l < len0 then bc0.(l) else 0.0 in
+                               let b1 = if l < len1 then bc1.(l) else 0.0 in
+                               let ba = b0 +. (ta *. (b1 -. b0)) in
+                               let bb = b0 +. (tb *. (b1 -. b0)) in
+                               tmp.((l * g) + dst)
+                               <- tmp.((l * g) + dst) +. (0.5 *. (ba +. bb) *. d_seg)
+                             done)));
+                   sa <- sb;
+                   if bi >= 0 && bi < g && bounds_ev.(bi) <= sb then bi <- bi - 1
+                 done)
+             done);
            if sum0 > 0.0
            then (
              let scale = weight /. sum0 in

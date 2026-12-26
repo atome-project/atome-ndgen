@@ -513,7 +513,12 @@ let transfer_csr_with_s1
   let cont_mf6 =
     List.filter_map
       (fun (s : Mf6_correlated.mf6_section) ->
-        if s.mt = 4 || s.mt = 16 || s.mt = 17 || (s.mt >= 51 && s.mt <= 91)
+        if s.mt = 4
+           || s.mt = 5
+           || s.mt = 16
+           || s.mt = 17
+           || (s.mt >= 22 && s.mt <= 45 && s.mt <> 38)
+           || (s.mt >= 51 && s.mt <= 91)
         then (
           match neutron_prod_opt s with
           | Some p ->
@@ -1385,8 +1390,89 @@ let collapse_temp_block_inner
     let na_a = mk_arr () in
     let extra_abs_a = mk_arr () in
     let inel_a = mk_arr () in
+    let s1_el_p1_a = mk_arr () in
     let flx_a = mk_arr () in
     let inv_v_a = mk_arr () in
+    let mf4_el = List.find_opt (fun (s : Mf4_angle.mf4_section) -> s.mt = 2) ni.mf4 in
+    let eval_mu1_lab_el : float -> float =
+      let a = Float.max 1.0 ni.awr in
+      let n_mu = Iarray.length gl8_x in
+      let mu_lab_tbl =
+        Array.init n_mu (fun im ->
+          let mu_cm = Iarray.get gl8_x im in
+          let den = sqrt (Float.max 1e-30 (1.0 +. (a *. a) +. (2.0 *. a *. mu_cm))) in
+          (1.0 +. (a *. mu_cm)) /. den)
+      in
+      let mutable mu1_iso = 0.0 in
+      for im = 0 to n_mu - 1 do
+        mu1_iso <- mu1_iso +. (0.5 *. Iarray.get gl8_w im *. mu_lab_tbl.(im))
+      done;
+      let mu1_iso = mu1_iso in
+      let mu1_at_e s e =
+        let mutable acc = 0.0 in
+        for im = 0 to n_mu - 1 do
+          let mu_cm = Iarray.get gl8_x im in
+          let w_mu = Iarray.get gl8_w im in
+          acc <- acc +. (w_mu *. Mf4_angle.eval_pdf s ~e_ev:e ~mu:mu_cm *. mu_lab_tbl.(im))
+        done;
+        acc
+      in
+      match mf4_el with
+      | None -> fun _ -> mu1_iso
+      | Some s ->
+        let es =
+          match s.data with
+          | Mf4_angle.Isotropic -> [||]
+          | Mf4_angle.Legendre legs ->
+            Array.map (fun (l : Mf4_angle.legendre_energy) -> l.energy_ev) legs
+          | Mf4_angle.Tabulated tab2 -> tab2.Endf_tab.z
+          | Mf4_angle.Mixed (legs, tab2) ->
+            let n_l = Array.length legs in
+            if n_l = 0
+            then tab2.Endf_tab.z
+            else (
+              let e_split = legs.(n_l - 1).energy_ev in
+              let z = tab2.Endf_tab.z in
+              let n_z = Array.length z in
+              let mutable n_hi = 0 in
+              for i = 0 to n_z - 1 do
+                if z.(i) > e_split then n_hi <- n_hi + 1
+              done;
+              let merged = Array.make (n_l + n_hi) 0.0 in
+              for i = 0 to n_l - 1 do
+                merged.(i) <- legs.(i).energy_ev
+              done;
+              let mutable pos = n_l in
+              for i = 0 to n_z - 1 do
+                if z.(i) > e_split
+                then (
+                  merged.(pos) <- z.(i);
+                  pos <- pos + 1)
+              done;
+              merged)
+        in
+        let n_e = Array.length es in
+        if n_e = 0
+        then fun _ -> mu1_iso
+        else (
+          let vals = Array.map (mu1_at_e s) es in
+          fun e ->
+            if n_e = 1 || e <= es.(0)
+            then vals.(0)
+            else if e >= es.(n_e - 1)
+            then vals.(n_e - 1)
+            else (
+              let mutable lo = 0 in
+              let mutable hi = n_e - 1 in
+              while hi - lo > 1 do
+                let mid = (lo + hi) lsr 1 in
+                if es.(mid) <= e then lo <- mid else hi <- mid
+              done;
+              let e0 = es.(lo) in
+              let e1 = es.(hi) in
+              let t = if e1 > e0 then (e -. e0) /. (e1 -. e0) else 0.0 in
+              vals.(lo) +. (t *. (vals.(hi) -. vals.(lo)))))
+    in
     let find_mf3 mt = List.find_opt (fun (s : Mf3_xs.mf3_section) -> s.mt = mt) mf3 in
     let mf3_16 = find_mf3 16 in
     let mf3_17 = find_mf3 17 in
@@ -1441,10 +1527,10 @@ let collapse_temp_block_inner
     let xs_fs = ti.xs.fission.sigma_b in
     let xs_ot = ti.xs.other.sigma_b in
     let n_xs = Array.length xs_es in
-    (* Reusable 18-slot accumulator buffer: 0:w, 1:w1, 2:t, 3:t1, 4:el, 5:cap, 6:fis,
+    (* Reusable 19-slot accumulator buffer: 0:w, 1:w1, 2:t, 3:t1, 4:el, 5:cap, 6:fis,
        7:oth, 8:n2n, 9:n3n, 10:np, 11:na, 12:inel, 13:iv, 14:nu_den, 15:e_fis_num,
-       16:el_p1, 17:extra_abs. *)
-    let acc_buf = Array.make 18 0.0 in
+       16:el_p1, 17:extra_abs, 18:s1_el_p1. *)
+    let acc_buf = Array.make 19 0.0 in
     for iz = 0 to n_s0 - 1 do
       let s0 = Units.to_float cfg.sigma0_b.(iz) in
       let s0_u = F.of_float s0 in
@@ -1470,7 +1556,7 @@ let collapse_temp_block_inner
       for grp = 0 to g - 1 do
         let e_hi = bounds_f.(grp) in
         let e_lo = bounds_f.(grp + 1) in
-        Array.fill acc_buf 0 18 0.0;
+        Array.fill acc_buf 0 19 0.0;
         let nu_num = if is_inf && n_nb > 0 then Array.make n_nb 0.0 else [||] in
         let nu_flx_num = if is_inf && n_nb > 0 then Array.make n_nb 0.0 else [||] in
         let eval_quad_pt ~e ~wq ~el_mf3 ~cp_mf3 ~fs_mf3 ~ot_mf3 ~sd_v =
@@ -1586,6 +1672,7 @@ let collapse_temp_block_inner
           acc_buf.(3) <- acc_buf.(3) +. (w1 *. stf_p1);
           acc_buf.(4) <- acc_buf.(4) +. (w_val *. self);
           acc_buf.(16) <- acc_buf.(16) +. (w1 *. self_p1);
+          acc_buf.(18) <- acc_buf.(18) +. (w1 *. self_p1 *. eval_mu1_lab_el e);
           acc_buf.(5) <- acc_buf.(5) +. (w_val *. scpf);
           acc_buf.(6) <- acc_buf.(6) +. (w_val *. sfsf);
           acc_buf.(7) <- acc_buf.(7) +. (w_val *. ot_eff);
@@ -1784,6 +1871,7 @@ let collapse_temp_block_inner
           tot_p1_a.(idx) <- (if w1f > 0.0 then acc_buf.(3) /. w1f else tot_a.(idx));
           el_a.(idx) <- acc_buf.(4) *. inv;
           el_p1_a.(idx) <- (if w1f > 0.0 then acc_buf.(16) /. w1f else el_a.(idx));
+          s1_el_p1_a.(idx) <- (if w1f > 0.0 then acc_buf.(18) /. w1f else 0.0);
           cap_a.(idx) <- acc_buf.(5) *. inv;
           fis_a.(idx) <- acc_buf.(6) *. inv;
           let oth_v = acc_buf.(7) *. inv in
@@ -1861,7 +1949,6 @@ let collapse_temp_block_inner
     done;
     let flux_inf = Array.sub flx_a (iz_inf * g) g in
     let fis_inf = Array.sub fis_a (iz_inf * g) g in
-    let mf4_el = List.find_opt (fun (s : Mf4_angle.mf4_section) -> s.mt = 2) ni.mf4 in
     let scatter_inf_csr, out_p1_ref =
       if is_lowest_temp
       then (
@@ -1907,16 +1994,20 @@ let collapse_temp_block_inner
       else [||], p1_ref
     in
     let p1_out_scatter = mk_arr () in
+    let use_ratio_p1 = allow_upscatter && Option.is_some thermal_csr in
     (match out_p1_ref with
      | None -> ()
      | Some (el_inf_ref, s1_el_inf, s1_nonel_inf) ->
        for iz = 0 to n_s0 - 1 do
          for grp = 0 to g - 1 do
            let idx = (iz * g) + grp in
-           let el_ratio =
-             if el_inf_ref.(grp) > 0.0 then el_p1_a.(idx) /. el_inf_ref.(grp) else 0.0
-           in
-           p1_out_scatter.(idx) <- (s1_el_inf.(grp) *. el_ratio) +. s1_nonel_inf.(grp)
+           if use_ratio_p1
+           then (
+             let el_ratio =
+               if el_inf_ref.(grp) > 0.0 then el_p1_a.(idx) /. el_inf_ref.(grp) else 0.0
+             in
+             p1_out_scatter.(idx) <- (s1_el_inf.(grp) *. el_ratio) +. s1_nonel_inf.(grp))
+           else p1_out_scatter.(idx) <- s1_el_p1_a.(idx) +. s1_nonel_inf.(grp)
          done
        done);
     let fission_mat_dst =

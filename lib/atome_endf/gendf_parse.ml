@@ -523,7 +523,56 @@ let parse_temp_block_tape
                                Hashtbl.replace fission_chi_ig0 iz_dst chi_arr
                              done
                            else if mt = 18 && ig >= 1 && ig2lo = 0
-                           then ()
+                           then (
+                             if keep_scatter && ng2 >= 2
+                             then (
+                               let src_i = njoy_to_atome_group ~ng:ngn ~ig_njoy:ig in
+                               match Hashtbl.find_opt fission_chi_ig0 iz_inf_blk with
+                               | Some chi0
+                                 when src_i >= 0 && src_i < ngn && Array.length chi0 = ngn
+                                 ->
+                                 let iz_src = if nz6 = 1 then 0 else iz_inf_blk in
+                                 let fl =
+                                   lr_values.(idx_flat
+                                                ~nl
+                                                ~nz_sec:nz6
+                                                ~il:0
+                                                ~iz:iz_src
+                                                ~slot:0)
+                                 in
+                                 let prod =
+                                   lr_values.(idx_flat
+                                                ~nl
+                                                ~nz_sec:nz6
+                                                ~il:0
+                                                ~iz:iz_src
+                                                ~slot:1)
+                                 in
+                                 let fiss_w =
+                                   if fl > 0.0
+                                   then fl
+                                   else (
+                                     match flux_mt1 with
+                                     | Some a ->
+                                       let p1 = a.((iz_inf_blk * ngn) + src_i) in
+                                       if p1 > 0.0 then p1 else 1.0
+                                     | None -> 1.0)
+                                 in
+                                 if prod > 0.0 && fiss_w > 0.0
+                                 then (
+                                   if Array.length fission_chi_buckets <> ngn
+                                   then fission_chi_buckets <- Array.make ngn [];
+                                   for dst_i = 0 to ngn - 1 do
+                                     let c_d = chi0.(dst_i) in
+                                     if c_d > 0.0
+                                     then (
+                                       let v = c_d *. prod in
+                                       fission_mat_dst.(dst_i)
+                                       <- fission_mat_dst.(dst_i) +. (v *. fiss_w);
+                                       fission_chi_buckets.(dst_i)
+                                       <- (src_i, v) :: fission_chi_buckets.(dst_i))
+                                   done)
+                               | _ -> ()))
                            else (
                              (* Slot 0 is flux; slot k >= 1 is secondary group ig2 =
                                 ig2lo + k - 1 (when ig2lo > 0). *)

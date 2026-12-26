@@ -1261,7 +1261,18 @@ let broaden_chunk_i
         let t_lin = 0.5 *. (F.to_float t0 +. F.to_float t1) in
         let abs_err = abs_float (tm -. t_lin) in
         let tolerance = (err *. abs_float tm) +. err_floor in
-        if abs_err > tolerance
+        let chan_floor = 1e-6 in
+        let cpm = F.to_float cpm_u in
+        let fsm = F.to_float fsm_u in
+        let cp_bad =
+          abs_float (cpm -. (0.5 *. (F.to_float cp0 +. F.to_float cp1)))
+          > (err *. abs_float cpm) +. chan_floor
+        in
+        let fs_bad =
+          abs_float (fsm -. (0.5 *. (F.to_float fs0 +. F.to_float fs1)))
+          > (err *. abs_float fsm) +. chan_floor
+        in
+        if abs_err > tolerance || cp_bad || fs_bad
         then
           if depth >= max_depth
           then
@@ -1592,7 +1603,18 @@ let broaden_nuclide_par
                   let t_lin = 0.5 *. (F.to_float t0 +. F.to_float t1) in
                   let abs_err = abs_float (tm -. t_lin) in
                   let tolerance = (err *. abs_float tm) +. err_floor in
-                  if abs_err > tolerance
+                  let chan_floor = 1e-6 in
+                  let cpm = F.to_float cpm_u in
+                  let fsm = F.to_float fsm_u in
+                  let cp_bad =
+                    abs_float (cpm -. (0.5 *. (F.to_float cp0 +. F.to_float cp1)))
+                    > (err *. abs_float cpm) +. chan_floor
+                  in
+                  let fs_bad =
+                    abs_float (fsm -. (0.5 *. (F.to_float fs0 +. F.to_float fs1)))
+                    > (err *. abs_float fsm) +. chan_floor
+                  in
+                  if abs_err > tolerance || cp_bad || fs_bad
                   then
                     if depth >= max_depth
                     then
@@ -1773,7 +1795,7 @@ let broaden_temperatures_par
       | Error e -> Error e
       | Ok next_nuc ->
         let thinned =
-          Reconr.thin_nuclide next_nuc ~err:(cfg.err *. 0.25) ~err_floor:1e-8
+          Reconr.thin_nuclide next_nuc ~err:(cfg.err *. 0.05) ~err_floor:1e-8
         in
         loop (i + 1) tgt_t thinned ((tgt_q, thinned) :: acc))
   in

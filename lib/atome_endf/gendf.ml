@@ -119,12 +119,11 @@ let[@zero_alloc] index_of_max_sigma0 arr = Gendf_parse.index_of_max_sigma0 arr
       background cross section [iz_inf], so f(T, inf) may differ from 1.0 at T > T_0.
     - [capture] is strictly MT=102 (n,gamma) and self-shielded with MT=102 only.
     - [absorption] is MT=101 + MT=18 when MT=101 is present, or MT=102 + MT=103 + MT=107 +
-      MT=18 otherwise (omitting minor charged-particle disappearance channels MT=104-106,
-      108-117).
+      MT=104..106,108..117 + MT=18 otherwise.
     - [inv_vel_s_per_cm] multiplies NJOY2016 GROUPR MT=259 (in s/m) by 0.01 (1e-2) to
       convert to s/cm.
-    - [chi_prompt] uses MF=6/MT=18 IG=0 spectrum when present, or flux-weighted MF=6/MT=18
-      matrix. *)
+    - [chi_prompt] prefers flux-weighted MF=6/MT=18 matrix when non-empty, falling back to
+      MF=6/MT=18 IG=0 constant spectrum otherwise. *)
 let merge_temp_blocks
   ?(mat_liso = [])
   ?(log = Atome_log.noop)
@@ -256,6 +255,25 @@ let merge_temp_blocks
             done;
             if cnt = Array.length tmp then tmp else Array.sub tmp 0 cnt
           in
+          let inf_extra_abs =
+            let tmp = Array.make (3 + 10) [||] in
+            let mutable cnt = 0 in
+            for mt = 104 to 106 do
+              match rx_mt mt with
+              | Some arr ->
+                tmp.(cnt) <- arr;
+                cnt <- cnt + 1
+              | None -> ()
+            done;
+            for mt = 108 to 117 do
+              match rx_mt mt with
+              | Some arr ->
+                tmp.(cnt) <- arr;
+                cnt <- cnt + 1
+              | None -> ()
+            done;
+            if cnt = Array.length tmp then tmp else Array.sub tmp 0 cnt
+          in
           let has_mt101 = Option.is_some inf_mt101 in
           (* 1. Infinite-dilution sigma_inf [N_rx * G] at lowest T and max sigma0 *)
           let n_rx = Array.length rx_names in
@@ -268,10 +286,18 @@ let merge_temp_blocks
             let sig_c = at_inf_g inf_mt102 g in
             let sig_n2n = at_inf_g inf_mt16 g in
             let sig_n3n = at_inf_g inf_mt17 g in
+            let sig_ext =
+              let mutable acc = 0.0 in
+              let iz_off = iz_inf * ng in
+              for k = 0 to Array.length inf_extra_abs - 1 do
+                acc <- acc +. inf_extra_abs.(k).(iz_off + g)
+              done;
+              acc
+            in
             let sig_a =
               if has_mt101
               then at_inf_g inf_mt101 g +. sig_f
-              else sig_c +. sig_f +. sig_np +. sig_na
+              else sig_c +. sig_f +. sig_np +. sig_na +. sig_ext
             in
             let nu_tot =
               let n452 = at_inf_g inf_mt452 g in
@@ -558,36 +584,37 @@ let merge_temp_blocks
                    done;
                    { base_csr with values }))
              in
-             (* 5. Prompt fission spectrum chi_prompt: prefer MF=6/MT=18 IG=0 spectrum
-                record when present; otherwise flux-weighted MF=6/MT=18 matrix. *)
+             (* 5. Prompt fission spectrum chi_prompt: prefer flux-weighted MF=6/MT=18
+                matrix when non-empty; fall back to MF=6/MT=18 IG=0 constant spectrum
+                otherwise. *)
              let chi_prompt = Array.make ng 0.0 in
              let mutable chi_sum = 0.0 in
-             (match Hashtbl.find_opt sorted.(0).fission_chi_ig0 iz_inf with
-              | Some ig0_arr when Array.length ig0_arr = ng ->
-                let tot =
-                  Array.fold_left (fun acc v -> acc +. Float.max 0.0 v) 0.0 ig0_arr
-                in
-                if tot > 0.0
-                then (
-                  for g = 0 to ng - 1 do
-                    chi_prompt.(g) <- Float.max 0.0 ig0_arr.(g) /. tot
-                  done;
-                  chi_sum <- 1.0)
-              | _ -> ());
+             let by_dst = sorted.(0).fission_mat_dst in
+             if Array.length by_dst = ng
+             then (
+               let tot =
+                 Array.fold_left (fun acc v -> acc +. Float.max 0.0 v) 0.0 by_dst
+               in
+               if tot > 0.0
+               then (
+                 for g = 0 to ng - 1 do
+                   chi_prompt.(g) <- Float.max 0.0 by_dst.(g) /. tot
+                 done;
+                 chi_sum <- 1.0));
              if chi_sum = 0.0
              then (
-               let by_dst = sorted.(0).fission_mat_dst in
-               if Array.length by_dst = ng
-               then (
+               match Hashtbl.find_opt sorted.(0).fission_chi_ig0 iz_inf with
+               | Some ig0_arr when Array.length ig0_arr = ng ->
                  let tot =
-                   Array.fold_left (fun acc v -> acc +. Float.max 0.0 v) 0.0 by_dst
+                   Array.fold_left (fun acc v -> acc +. Float.max 0.0 v) 0.0 ig0_arr
                  in
                  if tot > 0.0
                  then (
                    for g = 0 to ng - 1 do
-                     chi_prompt.(g) <- Float.max 0.0 by_dst.(g) /. tot
+                     chi_prompt.(g) <- Float.max 0.0 ig0_arr.(g) /. tot
                    done;
-                   chi_sum <- 1.0)));
+                   chi_sum <- 1.0)
+               | _ -> ());
              if chi_sum = 0.0
              then (
                let mutable is_fiss = false in

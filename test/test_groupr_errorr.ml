@@ -1758,6 +1758,234 @@ let test_groupr_v5_parity_physics_fixes () =
     (p1_cm > 0.0 && p1_lab > p1_cm)
 ;;
 
+let test_groupr_v6_parity_physics_fixes () =
+  let mk_tab1_const lo hi y : Endf_tab.tab1 =
+    { Endf_tab.c1 = 0.0
+    ; c2 = 0.0
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+    ; x = [| lo; hi |]
+    ; y = [| y; y |]
+    }
+  in
+  let p = Njoy_pipeline.default_iwt4_params in
+  (* 1. MF=6 LAW=1 coarse-knot segment splitting across group boundaries. *)
+  let mf6_coarse : Mf6_correlated.mf6_section =
+    { mt = 91
+    ; frame_lab = true
+    ; products =
+        [| { zap = 1.0
+           ; awp = 1.0
+           ; lip = 0
+           ; law = 1
+           ; yield = mk_tab1_const 1.0e4 2.0e7 1.0
+           ; data =
+               Mf6_correlated.Continuum_law1
+                 { lang = 1
+                 ; lep = 2
+                 ; entries =
+                     [| { e_in_ev = 5.0e6
+                        ; nd = 0
+                        ; e_out_ev = [| 1.0e5; 1.0e6 |]
+                        ; b_coeffs = [| [| 1.0 |]; [| 1.0 |] |]
+                        }
+                     |]
+                 }
+           }
+        |]
+    }
+  in
+  let bounds_3g = [| 2.0e6; 5.0e5; 2.0e5; 5.0e4 |] in
+  let tm_c =
+    Mf6_correlated.transfer_moments
+      mf6_coarse
+      ~e_in_ev:5.0e6
+      ~bounds_ev:bounds_3g
+      ~max_l:0
+  in
+  Alcotest.(check (float 1e-12)) "MF=6 segment split g0" (5.0 /. 9.0) tm_c.(0).(0);
+  Alcotest.(check (float 1e-12)) "MF=6 segment split g1" (3.0 /. 9.0) tm_c.(0).(1);
+  Alcotest.(check (float 1e-12)) "MF=6 segment split g2" (1.0 /. 9.0) tm_c.(0).(2);
+  (* 2. MF=6 MT=5 included in scattering; MT=38 (fission) excluded. *)
+  let mf3_5 : Mf3_xs.mf3_section =
+    { mt = 5
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table = mk_tab1_const 1.0e5 2.0e7 2.0
+    }
+  in
+  let mf3_38 : Mf3_xs.mf3_section = { mf3_5 with mt = 38 } in
+  let mf6_mt5 : Mf6_correlated.mf6_section =
+    { mt = 5
+    ; frame_lab = true
+    ; products =
+        [| { zap = 1.0
+           ; awp = 1.0
+           ; lip = 0
+           ; law = 1
+           ; yield = mk_tab1_const 1.0e5 2.0e7 1.0
+           ; data =
+               Mf6_correlated.Continuum_law1
+                 { lang = 1
+                 ; lep = 2
+                 ; entries =
+                     [| { e_in_ev = 5.0e6
+                        ; nd = 0
+                        ; e_out_ev = [| 2.5e5; 4.0e5 |]
+                        ; b_coeffs = [| [| 1.0 |]; [| 1.0 |] |]
+                        }
+                     |]
+                 }
+           }
+        |]
+    }
+  in
+  let mf6_mt38 = { mf6_mt5 with mt = 38 } in
+  let b_2g = [| 1.0e7; 1.0e6; 1.0e5 |] in
+  let csr_mt5 =
+    Groupr.elastic_transfer_csr
+      ~awr:55.0
+      ~max_l:0
+      ~bounds_ev:b_2g
+      ~flux:[| 1.0; 1.0 |]
+      ~sigma_el:{ Reconr.energies_ev = [| 1.0e5; 1.0e7 |]; sigma_b = [| 0.0; 0.0 |] }
+      ~mf4_el:None
+      ~mf6_sections:[ mf6_mt5 ]
+      ~mf3:[ mf3_5 ]
+      ~iwt4:p
+      ()
+  in
+  let csr_mt38 =
+    Groupr.elastic_transfer_csr
+      ~awr:55.0
+      ~max_l:0
+      ~bounds_ev:b_2g
+      ~flux:[| 1.0; 1.0 |]
+      ~sigma_el:{ Reconr.energies_ev = [| 1.0e5; 1.0e7 |]; sigma_b = [| 0.0; 0.0 |] }
+      ~mf4_el:None
+      ~mf6_sections:[ mf6_mt38 ]
+      ~mf3:[ mf3_38 ]
+      ~iwt4:p
+      ()
+  in
+  let ds01 (csr : Gendf.csr_scatter array) =
+    let c0 = csr.(0) in
+    let mutable acc = 0.0 in
+    for k = c0.indptr.(1) to c0.indptr.(2) - 1 do
+      if c0.indices.(k) = 0 then acc <- acc +. c0.values.(k)
+    done;
+    acc
+  in
+  Alcotest.(check (float 1e-3)) "MF=6 MT=5 transfers 0->1" 2.0 (ds01 csr_mt5);
+  Alcotest.(check (float 1e-12)) "MF=6 MT=38 excluded" 0.0 (ds01 csr_mt38);
+  (* 3. Pointwise P1 elastic self-shielding integrates mu1_lab_el(E) inside w1. *)
+  let fe_zai =
+    match Nuclide_id.make ~z:26 ~a:56 ~isomer:0 with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Atome_error.Nuclide_id.to_string e)
+  in
+  let es_p1 = [| 1.0e4; 2.999e4; 3.001e4; 5.0e4 |] in
+  let xs_p1 : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = es_p1; sigma_b = [| 50.0; 50.0; 5.0; 5.0 |] }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = es_p1; sigma_b = [| 50.0; 50.0; 5.0; 5.0 |] }
+    ; capture = { energies_ev = es_p1; sigma_b = [| 0.0; 0.0; 0.0; 0.0 |] }
+    ; fission = { energies_ev = es_p1; sigma_b = [| 0.0; 0.0; 0.0; 0.0 |] }
+    ; other = { energies_ev = es_p1; sigma_b = [| 0.0; 0.0; 0.0; 0.0 |] }
+    }
+  in
+  let mf4_aniso : Mf4_angle.mf4_section =
+    { mt = 2
+    ; frame = Mf4_angle.Cm
+    ; data =
+        Mf4_angle.Legendre
+          [| { energy_ev = 1.0e4; coeffs = [| 0.0 |] }
+           ; { energy_ev = 2.999e4; coeffs = [| 0.0 |] }
+           ; { energy_ev = 3.001e4; coeffs = [| 0.5 |] }
+           ; { energy_ev = 5.0e4; coeffs = [| 0.5 |] }
+          |]
+    }
+  in
+  let cfg_p1 : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Units.ev_array [| 5.0e4; 1.0e4 |]
+    ; legendre_order_max = 1
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic p
+    ; temps_k = [| Units.kelvin 300.0 |]
+    ; sigma0_b = Units.barn_array [| 1.0e10; 10.0 |]
+    }
+  in
+  let run_p1 mf4_list =
+    let ni : Groupr.nuclide_inputs =
+      { zai = fe_zai
+      ; awr = 55.45
+      ; temps = [| { temp_k = Units.kelvin 300.0; xs = xs_p1; urr_tables = [||] } |]
+      ; nubars = []
+      ; mf4 = mf4_list
+      ; mf5 = []
+      ; mf6 = []
+      }
+    in
+    match Groupr.collapse_nuclide ~cfg:cfg_p1 ni with
+    | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+    | Ok gn -> gn.f_factors.((4 * 2) + 1)
+  in
+  let fp1_aniso = run_p1 [ mf4_aniso ] in
+  let fp1_iso = run_p1 [] in
+  Alcotest.(check bool)
+    (Printf.sprintf
+       "Pointwise P1 elastic shielding fp1_aniso=%.6f < fp1_iso=%.6f"
+       fp1_aniso
+       fp1_iso)
+    true
+    (fp1_aniso < fp1_iso -. 0.05);
+  (* 4. GENDF prefers fast fission_mat_dst over ig=0 and includes MT=105 in absorption. *)
+  let rx_by_mt = Hashtbl.create 8 in
+  Hashtbl.replace rx_by_mt 1 [| 5.0; 5.0 |];
+  Hashtbl.replace rx_by_mt 2 [| 2.0; 2.0 |];
+  Hashtbl.replace rx_by_mt 102 [| 1.0; 1.0 |];
+  Hashtbl.replace rx_by_mt 105 [| 2.0; 2.0 |];
+  let fission_chi_ig0 = Hashtbl.create 2 in
+  Hashtbl.replace fission_chi_ig0 0 [| 0.2; 0.8 |];
+  let b10_zai =
+    match Nuclide_id.make ~z:5 ~a:10 ~isomer:0 with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Atome_error.Nuclide_id.to_string e)
+  in
+  let blk : Gendf.gendf_temp_block =
+    { mat = 525
+    ; za = 5010
+    ; zai = b10_zai
+    ; awr = 9.927
+    ; temp_k = Units.kelvin 293.6
+    ; sigma0_b = Units.barn_array [| 1.0e10 |]
+    ; energy_bounds_ev = Units.ev_array [| 1.0e7; 1.0e5; 1.0 |]
+    ; rx_by_mt
+    ; rx_p1_by_mt = Hashtbl.create 1
+    ; flux_by_mt = Hashtbl.create 1
+    ; p1_out_scatter = [| 0.0; 0.0 |]
+    ; scatter_inf_csr = [||]
+    ; fission_mat_dst = [| 0.9; 0.1 |]
+    ; fission_chi_buckets = [||]
+    ; fission_chi_ig0
+    ; delayed_lambda_s_inv = None
+    ; nu_delayed_by_family = Hashtbl.create 1
+    ; chi_delayed_by_family = None
+    ; chi_delayed_abundances = None
+    ; legendre_max = 0
+    }
+  in
+  match Gendf.merge_temp_blocks [ blk ] with
+  | Error e -> Alcotest.fail (Atome_error.Gendf.to_string e)
+  | Ok gn ->
+    Alcotest.(check (float 1e-12)) "GENDF fast matrix beats ig=0" 0.9 gn.chi_prompt.(0);
+    Alcotest.(check (float 1e-12)) "GENDF MT=105 included in abs" 3.0 gn.sigma_inf.(2)
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -1793,5 +2021,9 @@ let suite =
       "groupr_v5_parity_physics_fixes"
       `Quick
       test_groupr_v5_parity_physics_fixes
+  ; Alcotest.test_case
+      "groupr_v6_parity_physics_fixes"
+      `Quick
+      test_groupr_v6_parity_physics_fixes
   ]
 ;;
