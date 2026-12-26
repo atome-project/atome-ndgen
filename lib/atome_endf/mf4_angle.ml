@@ -108,6 +108,7 @@ let parse_tape (tape : Endf_record.tape) : (mf4_section list, E.t) result =
               let lct = cont.l2 in
               let frame_res =
                 match lct with
+                | 0 when ltt = 0 || li = 1 -> Ok Lab
                 | 1 -> Ok Lab
                 | 2 -> Ok Cm
                 | _ -> Error (E.Invalid_frame lct)

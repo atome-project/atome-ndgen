@@ -2,8 +2,10 @@
 
 (** ENDF-6 [MF=6] correlated energy-angle distribution parser.
 
-    Supports continuum energy-angle ([LAW=1]), two-body discrete ([LAW=2]), n-body phase
-    space ([LAW=6]), and LAB double-differential tables ([LAW=7]). *)
+    Supports unknown ([LAW=0]), continuum energy-angle ([LAW=1]), two-body discrete
+    ([LAW=2]), isotropic two-body ([LAW=3]), discrete recoil ([LAW=4]), charged-particle
+    elastic ([LAW=5]), n-body phase space ([LAW=6]), and LAB double-differential tables
+    ([LAW=7]). *)
 
 (* - types section - *)
 
@@ -15,6 +17,7 @@ type cont_energy_entry =
   }
 
 type law_data =
+  | Unknown_law0
   | Continuum_law1 of
       { lang : int
       ; lep : int
@@ -24,11 +27,14 @@ type law_data =
       { lang : int
       ; entries : (float * float array) array
       }
+  | Isotropic_two_body_law3
+  | Discrete_recoil_law4
+  | Charged_elastic_law5 of { entries : (float * float array) array }
   | N_body_law6 of
       { apsx : float
       ; npsx : int
       }
-  | Lab_table_law7 of Endf_tab.tab2
+  | Lab_table_law7 of Endf_tab.tab2 array
 
 type product =
   { zap : float

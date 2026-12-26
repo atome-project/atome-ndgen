@@ -428,6 +428,10 @@ if [[ "${NO_NJOY}" -eq 1 ]]; then
   cat > "${CFG_JSON}" <<EOF
 {
   "library_id": "${LIBRARY_ID}",
+  "region_ids": ["ic_mox", "oc_mox", "rad_blanket", "ax_blanket", "scp_abs", "scp_foll", "sac_abs", "dimep_dil", "steel_refl", "na_plenum"],
+  "bell_factor": 1.20,
+  "mean_chord_cm": [0.60, 0.60, 1.12, 0.72, 1.40, 3.00, 1.40, 0.85, 2.50, 3.00],
+  "dancoff": [0.30, 0.30, 0.22, 0.28, 0.15, 0.05, 0.15, 0.20, 0.10, 0.05],
   "endf_files": [$(json_list "${ENDF_JSON_LIST[@]}")],
   "with_covariances": ${WITH_COV_JSON}
 }

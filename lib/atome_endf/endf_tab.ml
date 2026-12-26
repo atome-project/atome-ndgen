@@ -88,11 +88,11 @@ let int_of_law = function
 ;;
 
 let law_of_int = function
-  | 1 -> Some Histogram
-  | 2 -> Some Lin_lin
-  | 3 -> Some Lin_log
-  | 4 -> Some Log_lin
-  | 5 -> Some Log_log
+  | 1 | 11 | 21 -> Some Histogram
+  | 2 | 12 | 22 -> Some Lin_lin
+  | 3 | 13 | 23 -> Some Lin_log
+  | 4 | 14 | 24 -> Some Log_lin
+  | 5 | 15 | 25 -> Some Log_log
   | _ -> None
 ;;
 
@@ -232,7 +232,8 @@ let validate_regions (regions : interp_region array) (n : int) : (unit, E.t) res
     check_regions 0 0)
 ;;
 
-(** Validates that [x] is finite and strictly ascending. *)
+(** Validates that [x] is finite and weakly ascending (non-decreasing), allowing ENDF-6
+    jump discontinuities where [x.(i) = x.(i - 1)]. *)
 let validate_ascending_axis (axis : float array) : (unit, E.t) result =
   let n = Array.length axis in
   if n = 0
@@ -243,15 +244,15 @@ let validate_ascending_axis (axis : float array) : (unit, E.t) result =
       then Ok ()
       else if not (Float.is_finite axis.(i))
       then err_invalid_log ~law:"non-finite" ~x:axis.(i) ~y:0.0
-      else if i > 0 && not (axis.(i) > axis.(i - 1))
+      else if i > 0 && not (axis.(i) >= axis.(i - 1))
       then err_non_ascending_x ~idx:i ~prev:axis.(i - 1) ~cur:axis.(i)
       else check (i + 1)
     in
     check 0)
 ;;
 
-(** Validates that x/y values are finite, x is strictly ascending, and regions are
-    well-formed. *)
+(** Validates that x/y values are finite, x is weakly ascending (allowing ENDF-6 jump
+    discontinuities), and regions are well-formed. *)
 let validate_tab1 (regions : interp_region array) (x : float array) (y : float array)
   : (unit, E.t) result
   =
@@ -416,28 +417,35 @@ let[@zero_alloc] eval_tab1_fast_u (t : tab1) (query_u : float#) : #(bool * float
       then #(false, #0.0)
       else (
         let law = law_for_bracket t.regions i in
-        match law with
-        | Histogram -> #(true, F.of_float y0)
-        | Lin_lin ->
+        let lin_lin () =
           let dx = x1 -. x0 in
           #(true, F.of_float (y0 +. ((y1 -. y0) *. (query -. x0) /. dx)))
+        in
+        match law with
+        | Histogram -> #(true, F.of_float y0)
+        | Lin_lin -> lin_lin ()
         | Lin_log ->
           if query <= 0.0 || x0 <= 0.0 || x1 <= 0.0
-          then #(false, #0.0)
+          then lin_lin ()
           else (
             let ln_x = log (query /. x0) in
             let ln_dx = log (x1 /. x0) in
             #(true, F.of_float (y0 +. ((y1 -. y0) *. ln_x /. ln_dx))))
         | Log_lin ->
           if y0 <= 0.0 || y1 <= 0.0
-          then #(false, #0.0)
+          then lin_lin ()
           else (
             let dx = x1 -. x0 in
             let ln_y_ratio = log (y1 /. y0) in
             #(true, F.of_float (y0 *. exp (ln_y_ratio *. (query -. x0) /. dx))))
         | Log_log ->
-          if query <= 0.0 || x0 <= 0.0 || x1 <= 0.0 || y0 <= 0.0 || y1 <= 0.0
-          then #(false, #0.0)
+          if query <= 0.0 || x0 <= 0.0 || x1 <= 0.0
+          then lin_lin ()
+          else if y0 <= 0.0 || y1 <= 0.0
+          then (
+            let ln_x = log (query /. x0) in
+            let ln_dx = log (x1 /. x0) in
+            #(true, F.of_float (y0 +. ((y1 -. y0) *. ln_x /. ln_dx))))
           else (
             let ln_x_ratio = log (query /. x0) in
             let ln_dx_ratio = log (x1 /. x0) in
@@ -467,28 +475,35 @@ let eval_tab1 (t : tab1) (query : float) : (float, E.t) result =
       then err_non_positive_spacing ~idx:i ~x0 ~x1
       else (
         let law = law_for_bracket t.regions i in
-        match law with
-        | Histogram -> Ok y0
-        | Lin_lin ->
+        let lin_lin () =
           let dx = x1 -. x0 in
           Ok (y0 +. ((y1 -. y0) *. (query -. x0) /. dx))
+        in
+        match law with
+        | Histogram -> Ok y0
+        | Lin_lin -> lin_lin ()
         | Lin_log ->
           if query <= 0.0 || x0 <= 0.0 || x1 <= 0.0
-          then err_invalid_log ~law:"lin-log" ~x:query ~y:y0
+          then lin_lin ()
           else (
             let ln_x = log (query /. x0) in
             let ln_dx = log (x1 /. x0) in
             Ok (y0 +. ((y1 -. y0) *. ln_x /. ln_dx)))
         | Log_lin ->
           if y0 <= 0.0 || y1 <= 0.0
-          then err_invalid_log ~law:"log-lin" ~x:query ~y:y0
+          then lin_lin ()
           else (
             let dx = x1 -. x0 in
             let ln_y_ratio = log (y1 /. y0) in
             Ok (y0 *. exp (ln_y_ratio *. (query -. x0) /. dx)))
         | Log_log ->
-          if query <= 0.0 || x0 <= 0.0 || x1 <= 0.0 || y0 <= 0.0 || y1 <= 0.0
-          then err_invalid_log ~law:"log-log" ~x:query ~y:y0
+          if query <= 0.0 || x0 <= 0.0 || x1 <= 0.0
+          then lin_lin ()
+          else if y0 <= 0.0 || y1 <= 0.0
+          then (
+            let ln_x = log (query /. x0) in
+            let ln_dx = log (x1 /. x0) in
+            Ok (y0 +. ((y1 -. y0) *. ln_x /. ln_dx)))
           else (
             let ln_x_ratio = log (query /. x0) in
             let ln_dx_ratio = log (x1 /. x0) in
@@ -513,28 +528,35 @@ let interp_between
   else if z_query = z1
   then Ok y1
   else (
-    match law with
-    | Histogram -> Ok y0
-    | Lin_lin ->
+    let lin_lin () =
       let dz = z1 -. z0 in
       Ok (y0 +. ((y1 -. y0) *. (z_query -. z0) /. dz))
+    in
+    match law with
+    | Histogram -> Ok y0
+    | Lin_lin -> lin_lin ()
     | Lin_log ->
       if z_query <= 0.0 || z0 <= 0.0 || z1 <= 0.0
-      then err_invalid_log ~law:"lin-log" ~x:z_query ~y:y0
+      then lin_lin ()
       else (
         let ln_z = log (z_query /. z0) in
         let ln_dz = log (z1 /. z0) in
         Ok (y0 +. ((y1 -. y0) *. ln_z /. ln_dz)))
     | Log_lin ->
       if y0 <= 0.0 || y1 <= 0.0
-      then err_invalid_log ~law:"log-lin" ~x:z_query ~y:y0
+      then lin_lin ()
       else (
         let dz = z1 -. z0 in
         let ln_y_ratio = log (y1 /. y0) in
         Ok (y0 *. exp (ln_y_ratio *. (z_query -. z0) /. dz)))
     | Log_log ->
-      if z_query <= 0.0 || z0 <= 0.0 || z1 <= 0.0 || y0 <= 0.0 || y1 <= 0.0
-      then err_invalid_log ~law:"log-log" ~x:z_query ~y:y0
+      if z_query <= 0.0 || z0 <= 0.0 || z1 <= 0.0
+      then lin_lin ()
+      else if y0 <= 0.0 || y1 <= 0.0
+      then (
+        let ln_z = log (z_query /. z0) in
+        let ln_dz = log (z1 /. z0) in
+        Ok (y0 +. ((y1 -. y0) *. ln_z /. ln_dz)))
       else (
         let ln_z_ratio = log (z_query /. z0) in
         let ln_dz_ratio = log (z1 /. z0) in

@@ -190,12 +190,16 @@ let flatten_prob_tables (tables : Njoy_pipeline.prob_table array)
 ;;
 
 type compiled_endf =
-  { zai : Nuclide_id.t
+  { mat : int
+  ; zai : Nuclide_id.t
   ; awr : float
   ; q_fission_ev : float
+  ; kappa_prompt_ev : Units.ev Units.qty
+  ; kappa_decay_ev : Units.ev Units.qty
   ; recon : Reconr.reconstructed_nuclide
   ; broadened : (Units.kelvin Units.qty * Reconr.reconstructed_nuclide) array
   ; urr_by_temp : Njoy_pipeline.prob_table array array
+  ; mf3 : Mf3_xs.mf3_section list
   ; nubars : Mf1_nubar.nubar_section list
   ; mf4 : Mf4_angle.mf4_section list
   ; mf5 : Mf5_energy.mf5_section list
@@ -203,6 +207,65 @@ type compiled_endf =
   ; mf3x : Mf3x_cov.cov_section list
   ; endf_path : string
   }
+
+let extract_tape_identity
+  (tape : Endf_record.tape)
+  (mf2_opt : Mf2_resonance.mf2_section option)
+  : (int * Nuclide_id.t * float, Atome_error.App.t) result
+  =
+  let liso_tbl = Endf_record.collect_mat_liso_tape tape in
+  let n = Endf_record.tape_length tape in
+  let find_head pred =
+    let mutable found = None in
+    let mutable i = 0 in
+    while i < n && Option.is_none found do
+      if pred tape.mf.(i) tape.mt.(i)
+      then (
+        match Endf_record.parse_cont_tape tape i with
+        | Ok h when h.c1 > 0.0 -> found <- Some h
+        | _ -> ());
+      i <- i + 1
+    done;
+    found
+  in
+  let head_opt =
+    match find_head (fun mf mt -> mf = 1 && mt = 451) with
+    | Some _ as h -> h
+    | None ->
+      (match find_head (fun mf mt -> mf = 3 && mt > 0) with
+       | Some _ as h -> h
+       | None -> find_head (fun mf mt -> mf = 2 && mt = 151))
+  in
+  match head_opt with
+  | Some h ->
+    let mat = h.mat in
+    let za = int_of_float (Float.round h.c1) in
+    let liso = Option.value ~default:0 (Hashtbl.find_opt liso_tbl mat) in
+    let* id =
+      Result.map_error
+        (fun e -> Atome_error.App.Endf e)
+        (Endf_record.za_liso_to_nuclide_id ~za ~liso)
+    in
+    let awr =
+      if h.c2 > 0.0
+      then h.c2
+      else (
+        match mf2_opt with
+        | Some s when s.awr > 0.0 -> s.awr
+        | _ -> 1.0)
+    in
+    Ok (mat, id, Float.max 1.0 awr)
+  | None ->
+    (match mf2_opt with
+     | Some s -> Ok (Nuclide_id.to_int s.zai / 10, s.zai, Float.max 1.0 s.awr)
+     | None ->
+       Error
+         (Atome_error.App.Pipeline
+            (Config_json_error
+               { path = ""
+               ; detail = "ENDF tape contains no MF=1/451, MF=2, or MF=3 header"
+               })))
+;;
 
 let compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg (path : string)
   : (compiled_endf, Atome_error.App.t) result
@@ -228,21 +291,21 @@ let compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg (path : string)
     | [] -> None
     | s :: _ -> Some s
   in
-  let* zai, awr =
-    match mf2_opt, mf3_secs with
-    | Some s, _ -> Ok (s.zai, Float.max 1.0 s.awr)
-    | None, s :: _ ->
-      let za = int_of_float (Float.round s.table.Endf_tab.c1) in
-      let z = za / 1000 in
-      let a = za mod 1000 in
-      let* id =
-        wrap_app (fun e -> Atome_error.App.Nuclide e) (Nuclide_id.make ~z ~a ~isomer:0)
-      in
-      Ok (id, Float.max 1.0 s.table.Endf_tab.c2)
-    | None, [] ->
+  let* mat, zai, awr =
+    if Option.is_none mf2_opt && mf3_secs = []
+    then
       Error
         (Atome_error.App.Pipeline
            (Config_json_error { path; detail = "ENDF tape contains no MF=2 or MF=3 data" }))
+    else extract_tape_identity tape mf2_opt
+  in
+  let kappa_prompt_ev, kappa_decay_ev, q_fission_ev =
+    match Mf1_mt458.parse_string text with
+    | Ok (fe :: _) ->
+      ( fe.kappa_prompt
+      , fe.kappa_decay
+      , Units.to_float fe.kappa_prompt +. Units.to_float fe.kappa_decay )
+    | _ -> Units.ev 0.0, Units.ev 0.0, 0.0
   in
   let* recon =
     wrap_app
@@ -267,7 +330,8 @@ let compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg (path : string)
   let urr_by_temp = Array.make nt [||] in
   let* () =
     match mf2_opt with
-    | Some s when Array.length s.unresolved > 0 ->
+    | Some s
+      when Array.length s.unresolved > 0 && Array.length s.unresolved.(0).groups > 0 ->
       let ur = s.unresolved.(0) in
       let rec fill_u ti =
         if ti >= nt
@@ -286,12 +350,16 @@ let compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg (path : string)
     | _ -> Ok ()
   in
   Ok
-    { zai
+    { mat
+    ; zai
     ; awr
-    ; q_fission_ev = 0.0
+    ; q_fission_ev
+    ; kappa_prompt_ev
+    ; kappa_decay_ev
     ; recon
     ; broadened
     ; urr_by_temp
+    ; mf3 = mf3_secs
     ; nubars
     ; mf4
     ; mf5
@@ -418,6 +486,9 @@ let build_ce_mf6 (secs : Mf6_correlated.mf6_section list)
            let p = s.products.(0) in
            let energies_ev, payload =
              match p.data with
+             | Mf6_correlated.Unknown_law0
+             | Mf6_correlated.Isotropic_two_body_law3
+             | Mf6_correlated.Discrete_recoil_law4 -> [||], [||]
              | Mf6_correlated.Continuum_law1 { entries; _ } ->
                ( Array.map
                    (fun (e : Mf6_correlated.cont_energy_entry) -> Units.ev e.e_in_ev)
@@ -425,14 +496,19 @@ let build_ce_mf6 (secs : Mf6_correlated.mf6_section list)
                , concat_mapped_float
                    entries
                    (fun (e : Mf6_correlated.cont_energy_entry) -> e.e_out_ev) )
-             | Mf6_correlated.Two_body_law2 { entries; _ } ->
+             | Mf6_correlated.Two_body_law2 { entries; _ }
+             | Mf6_correlated.Charged_elastic_law5 { entries } ->
                ( Array.map (fun (e, _) -> Units.ev e) entries
                , concat_mapped_float entries snd )
              | Mf6_correlated.N_body_law6 { apsx; npsx } ->
                [||], [| apsx; float_of_int npsx |]
-             | Mf6_correlated.Lab_table_law7 tab2 ->
-               ( Units.ev_array tab2.Endf_tab.z
-               , concat_mapped_float tab2.Endf_tab.tables (fun t -> t.Endf_tab.y) )
+             | Mf6_correlated.Lab_table_law7 tab2s ->
+               if Array.length tab2s = 0
+               then [||], [||]
+               else (
+                 let tab2 = tab2s.(0) in
+                 ( Units.ev_array tab2.Endf_tab.z
+                 , concat_mapped_float tab2.Endf_tab.tables (fun t -> t.Endf_tab.y) ))
            in
            Some { Ce_types.mt = s.mt; law = p.law; energies_ev; payload }))
        secs)
@@ -493,7 +569,9 @@ let build_ce_from_json ~log ~(cfg_path : string) ~(out_dir : string)
             ; sigma0_b = [||]
             }
           in
-          compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p)
+          compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p
+          |> Result.map_error (fun e ->
+            Atome_error.App.File_context { path = p; cause = e }))
         (Iarray.of_list endf_files)
     in
     let rec collect i acc =
@@ -703,7 +781,7 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
             }
           in
           match compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p with
-          | Error e -> Error e
+          | Error e -> Error (Atome_error.App.File_context { path = p; cause = e })
           | Ok c ->
             let temps =
               Array.mapi
@@ -722,9 +800,16 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
               }
             in
             (match
-               Groupr.collapse_nuclide ~log:Atome_log.noop ~cfg:groupr_cfg_local ni
+               Groupr.collapse_nuclide
+                 ~log:Atome_log.noop
+                 ~mf3:c.mf3
+                 ~cfg:groupr_cfg_local
+                 ni
              with
-             | Error e -> Error (Atome_error.App.Groupr e)
+             | Error e ->
+               Error
+                 (Atome_error.App.File_context
+                    { path = p; cause = Atome_error.App.Groupr e })
              | Ok gn ->
                let tape_opt =
                  if (not with_cov) || c.mf3x = []
@@ -733,14 +818,14 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
                    let za = Nuclide_id.to_int c.zai / 10 in
                    Some
                      (Errorr_native.collapse_to_errorr_tape
-                        ~mat:za
+                        ~mat:c.mat
                         ~za
                         ~awr:c.awr
                         ~temp_k:tf.(0)
                         ~energy_bounds_ev:bf
                         c.mf3x))
                in
-               Ok (c.zai, gn, tape_opt, c.endf_path)))
+               Ok (c.zai, gn, tape_opt, c.endf_path, c.kappa_prompt_ev, c.kappa_decay_ev)))
         (Iarray.of_list endf_files)
     in
     let rec collect i acc =
@@ -756,11 +841,11 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
     let* fused = collect 0 [] in
     let sorted =
       List.sort
-        (fun (z1, _, _, _) (z2, _, _, _) ->
+        (fun (z1, _, _, _, _, _) (z2, _, _, _, _, _) ->
           Int.compare (Nuclide_id.to_int z1) (Nuclide_id.to_int z2))
         fused
     in
-    let gnucs = List.map (fun (_, gn, _, _) -> gn) sorted in
+    let gnucs = List.map (fun (_, gn, _, _, _, _) -> gn) sorted in
     [%log.t.info
       log
         "compiled native MG nuclides (streaming fused)"
@@ -787,7 +872,13 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
         ~default:(Array.make n_reg 1.0)
         (get_float_array_opt json "mean_chord_cm")
     in
-    let dancoff = Array.make (n_reg * g) 0.2 in
+    let dancoff =
+      match get_float_array_opt json "dancoff" with
+      | Some arr when Array.length arr = n_reg * g -> arr
+      | Some arr when Array.length arr = n_reg ->
+        Array.init (n_reg * g) (fun k -> arr.(k / g))
+      | _ -> Array.make (n_reg * g) 0.2
+    in
     let* escape_xs =
       Result.map_error
         (fun e -> Atome_error.App.Escape_xs e)
@@ -798,7 +889,16 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
            ~n_groups:g)
     in
     let delayed_lambda_s_inv =
-      Units.s_inv_array [| 0.0124; 0.0305; 0.111; 0.301; 1.14; 3.01 |]
+      match
+        List.find_map
+          (fun (gn : Gendf.gendf_nuclide) ->
+            match gn.delayed_lambda_s_inv with
+            | Some arr when Array.length arr > 0 -> Some (Units.s_inv_array arr)
+            | _ -> None)
+          gnucs
+      with
+      | Some arr -> arr
+      | None -> Pipeline_ingest.jeff_default_delayed_lambda
     in
     let i_del = Array.length delayed_lambda_s_inv in
     let empty_decay = { mode_id = [||]; target_zais = [||]; branching_ratios = [||] } in
@@ -823,7 +923,45 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
     let nuclides =
       Array.of_list
         (List.map
-           (fun (gn : Gendf.gendf_nuclide) ->
+           (fun (_, (gn : Gendf.gendf_nuclide), _, _, kappa_prompt_ev, kappa_decay_ev) ->
+             let z = Nuclide_id.to_int gn.zai in
+             let is_fiss =
+               Array.exists (fun v -> v > 0.0) gn.chi_prompt
+               || Pipeline_ingest.has_positive_xs gn g "fission"
+               || Array.exists (fun v -> v > 0.0) gn.nu_prompt
+             in
+             let kappa_capture_ev =
+               match Pipeline_ingest.default_kappa_capture_ev z with
+               | Some ev -> Units.ev ev
+               | None -> Units.ev 0.0
+             in
+             let chi_delayed =
+               if not is_fiss
+               then Array.make (i_del * g) 0.0
+               else if Array.length gn.chi_delayed = i_del * g
+               then gn.chi_delayed
+               else (
+                 let arr = Array.make (i_del * g) 0.0 in
+                 for d = 0 to i_del - 1 do
+                   Array.blit gn.chi_prompt 0 arr (d * g) g
+                 done;
+                 arr)
+             in
+             let nu_delayed =
+               if not is_fiss
+               then Array.make (i_del * g) 0.0
+               else (
+                 match gn.nu_delayed_per_family with
+                 | Some nd_fam when Array.length nd_fam = i_del * g -> nd_fam
+                 | _ ->
+                   let arr = Array.make (i_del * g) 0.0 in
+                   for d = 0 to i_del - 1 do
+                     for grp = 0 to g - 1 do
+                       arr.((d * g) + grp) <- gn.nu_delayed.(grp) /. float_of_int i_del
+                     done
+                   done;
+                   arr)
+             in
              let scatter_l =
                if Array.length gn.scatter_l >= l_max + 1
                then Array.map to_bundle_csr gn.scatter_l
@@ -843,22 +981,22 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
              ; atomic_mass_amu = gn.atomic_mass_amu
              ; decay_lambda_s_inv = Units.s_inv 0.0
              ; lambda_sf_s_inv = Units.s_inv 0.0
-             ; kappa_prompt_ev = Units.ev 0.0
-             ; kappa_decay_ev = Units.ev 0.0
-             ; kappa_capture_ev = Units.ev 0.0
+             ; kappa_prompt_ev
+             ; kappa_decay_ev
+             ; kappa_capture_ev
              ; sigma_inf = gn.sigma_inf
              ; f_factors = gn.f_factors
              ; scatter_l
              ; chi_prompt = gn.chi_prompt
              ; chi_matrix = Option.map to_bundle_csr gn.fission_chi_mat
-             ; chi_delayed = Array.make (i_del * g) 0.0
+             ; chi_delayed
              ; nu_prompt = gn.nu_prompt
-             ; nu_delayed = Array.make (i_del * g) 0.0
+             ; nu_delayed
              ; decay_branching = empty_decay
              ; transmutation_branching = empty_trans
              ; fission_yields = empty_fy
              })
-           gnucs)
+           sorted)
     in
     let* covariances =
       if not with_cov
@@ -866,7 +1004,7 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
       else (
         let tapes =
           List.filter_map
-            (fun (_, _, tape_opt, endf_path) ->
+            (fun (_, _, tape_opt, endf_path, _, _) ->
               match tape_opt with
               | None -> None
               | Some t -> Some (endf_path, t))
@@ -881,7 +1019,7 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
                ~log
                ~energy_bounds_ev:bounds_f
                ~nuclide_zais:
-                 (List.map (fun (zai, _, _, _) -> Nuclide_id.to_int zai) sorted)
+                 (List.map (fun (zai, _, _, _, _, _) -> Nuclide_id.to_int zai) sorted)
                tapes))
     in
     let bundle =

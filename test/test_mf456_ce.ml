@@ -337,9 +337,50 @@ let test_physics_watt_mixed_lang1_and_ldg () =
       ]
     ^ "\n"
   in
-  match Mf1_nubar.parse_string bad_ldg with
-  | Error (Atome_error.Mf456.Unsupported_law { mf = 1; law = 1 }) -> ()
-  | _ -> Alcotest.fail "MF=1/MT=455 LDG=1 must fail closed with Unsupported_law"
+  (match Mf1_nubar.parse_string bad_ldg with
+   | Error (Atome_error.Mf456.Unsupported_law { mf = 1; law = 1 }) -> ()
+   | _ -> Alcotest.fail "MF=1/MT=455 LDG=1 must fail closed with Unsupported_law");
+  (* 5. MF=4 isotropic LTT=0 LI=1 LCT=0 parses cleanly. *)
+  let mf4_lct0 =
+    String.concat
+      "\n"
+      [ " 9.223800+4 2.370000+2          0          0          0          09228 4  2    1"
+      ; " 0.000000+0 2.370000+2          1          0          0          09228 4  2    2"
+      ; "                                                                  9228 0  0    3"
+      ]
+    ^ "\n"
+  in
+  (match Mf4_angle.parse_string mf4_lct0 with
+   | Ok [ sec ] ->
+     Alcotest.(check (float 1e-12))
+       "MF=4 LCT=0 isotropic"
+       0.5
+       (Mf4_angle.eval_pdf sec ~e_ev:1e5 ~mu:0.0)
+   | Ok _ -> Alcotest.fail "expected 1 MF=4 LCT=0 section"
+   | Error e -> Alcotest.fail (Atome_error.Mf456.to_string e));
+  (* 6. MF=6 LAW=0, 3, 4 parse cleanly with 0 records after yield TAB1. *)
+  let mf6_simple =
+    String.concat
+      "\n"
+      [ " 9.223800+4 2.370000+2          0          2          3          09228 6 16    1"
+      ; " 1.000000+0 1.000000+0          0          0          1          29228 6 16    2"
+      ; "          2          2                                            9228 6 16    3"
+      ; " 1.000000+0 1.000000+0 2.000000+7 1.000000+0                      9228 6 16    4"
+      ; " 1.000000+0 1.000000+0          0          3          1          29228 6 16    5"
+      ; "          2          2                                            9228 6 16    6"
+      ; " 1.000000+0 1.000000+0 2.000000+7 1.000000+0                      9228 6 16    7"
+      ; " 1.000000+0 1.000000+0          0          4          1          29228 6 16    8"
+      ; "          2          2                                            9228 6 16    9"
+      ; " 1.000000+0 1.000000+0 2.000000+7 1.000000+0                      9228 6 16   10"
+      ; "                                                                  9228 0  0   11"
+      ]
+    ^ "\n"
+  in
+  match Mf6_correlated.parse_string mf6_simple with
+  | Ok [ sec ] ->
+    Alcotest.(check int) "MF=6 3 products (LAW 0,3,4)" 3 (Array.length sec.products)
+  | Ok _ -> Alcotest.fail "expected 1 MF=6 section"
+  | Error e -> Alcotest.fail (Atome_error.Mf456.to_string e)
 ;;
 
 let suite =

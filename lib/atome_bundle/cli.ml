@@ -544,6 +544,7 @@ let run () =
         ; naps = 0
         ; spin = 0.0
         ; ap_1e12cm = 0.94
+        ; ap_tab = None
         ; l_waves = [| lw |]
         ; rml = None
         }

@@ -495,6 +495,7 @@ let test_prepared_mf2_parity_and_zero_alloc () =
       ; naps = 1
       ; spin = 0.0
       ; ap_1e12cm = 0.948
+      ; ap_tab = None
       ; l_waves = [| lw_s; lw_p |]
       ; rml = None
       }
@@ -608,6 +609,7 @@ let test_parallel_reconr_and_broadr_bit_identity () =
            ; naps = 1
            ; spin = 0.0
            ; ap_1e12cm = 0.948
+           ; ap_tab = None
            ; l_waves =
                [| { l = 0
                   ; awri

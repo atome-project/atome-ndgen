@@ -172,11 +172,15 @@ let solve_slowing_down_flux
 
 (* - CSR helper section - *)
 
-let csr_of_dense_slice ~g ~off (dense : float array) : Gendf.csr_scatter =
+let csr_of_dense_slice ~keep_diag ~g ~off (dense : float array) : Gendf.csr_scatter =
   let indptr = Array.make (g + 1) 0 in
   let mutable nnz = 0 in
-  for idx = off to off + (g * g) - 1 do
-    if abs_float dense.(idx) > 0.0 then nnz <- nnz + 1
+  for dst = 0 to g - 1 do
+    let row_off = off + (dst * g) in
+    for src = 0 to g - 1 do
+      if (keep_diag && dst = src) || abs_float dense.(row_off + src) > 0.0
+      then nnz <- nnz + 1
+    done
   done;
   (* Build properly ordered ascending (dst, src) CSR *)
   let idx_arr = Array.make nnz 0 in
@@ -187,7 +191,7 @@ let csr_of_dense_slice ~g ~off (dense : float array) : Gendf.csr_scatter =
     let row_off = off + (dst * g) in
     for src = 0 to g - 1 do
       let v = dense.(row_off + src) in
-      if abs_float v > 0.0
+      if (keep_diag && dst = src) || abs_float v > 0.0
       then (
         idx_arr.(pos) <- src;
         val_arr.(pos) <- v;
@@ -223,6 +227,7 @@ let elastic_transfer_csr
   ~(mf4_el : Mf4_angle.mf4_section option)
   ?(mf6_sections : Mf6_correlated.mf6_section list = [])
   ?(sigma_other : Reconr.pointwise_xs option)
+  ?(mf3 : Mf3_xs.mf3_section list = [])
   ()
   : Gendf.csr_scatter array
   =
@@ -233,8 +238,13 @@ let elastic_transfer_csr
   let a = Float.max 1.0 awr in
   let ap1_sq = (a +. 1.0) *. (a +. 1.0) in
   let cont_mf6 =
-    List.filter
-      (fun (s : Mf6_correlated.mf6_section) -> s.mt = 4 || s.mt = 16 || s.mt = 17)
+    List.filter_map
+      (fun (s : Mf6_correlated.mf6_section) ->
+        if s.mt = 4 || s.mt = 16 || s.mt = 17
+        then (
+          let own_mf3 = List.find_opt (fun (m : Mf3_xs.mf3_section) -> m.mt = s.mt) mf3 in
+          Some (s, own_mf3))
+        else None)
       mf6_sections
   in
   (* Precompute energy-independent elastic kinematics and Legendre moments for all 8
@@ -299,13 +309,21 @@ let elastic_transfer_csr
               num_dense.(idx) <- num_dense.(idx) +. (contrib *. pl_tbl.(pl_off + l))
             done
           done;
-        match sigma_other with
-        | Some sig_oth_tbl when cont_mf6 <> [] ->
-          let sig_oth = Reconr.eval_linear sig_oth_tbl e in
-          if sig_oth > 0.0
-          then
-            List.iter
-              (fun (s6 : Mf6_correlated.mf6_section) ->
+        match sigma_other, cont_mf6 with
+        | _, [] -> ()
+        | Some sig_oth_tbl, _ ->
+          List.iter
+            (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
+              let sig_mt =
+                match own_mf3 with
+                | Some sec ->
+                  (match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
+                   | Ok v -> Float.max 0.0 v
+                   | Error _ -> 0.0)
+                | None -> if mf3 = [] then Reconr.eval_linear sig_oth_tbl e else 0.0
+              in
+              if sig_mt > 0.0
+              then (
                 let tm =
                   Mf6_correlated.transfer_moments s6 ~e_in_ev:e ~bounds_ev ~max_l
                 in
@@ -316,11 +334,39 @@ let elastic_transfer_csr
                   for dst = 0 to n_dst - 1 do
                     let idx = l_off + dst in
                     num_dense.(idx)
-                    <- num_dense.(idx) +. (w_e *. phi_e *. sig_oth *. tm.(l).(dst))
+                    <- num_dense.(idx) +. (w_e *. phi_e *. sig_mt *. tm.(l).(dst))
                   done
-                done)
+                done))
+            cont_mf6
+        | None, _ ->
+          if mf3 <> []
+          then
+            List.iter
+              (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
+                match own_mf3 with
+                | None -> ()
+                | Some sec ->
+                  let sig_mt =
+                    match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
+                    | Ok v -> Float.max 0.0 v
+                    | Error _ -> 0.0
+                  in
+                  if sig_mt > 0.0
+                  then (
+                    let tm =
+                      Mf6_correlated.transfer_moments s6 ~e_in_ev:e ~bounds_ev ~max_l
+                    in
+                    let n_tm_l = min n_l (Array.length tm) in
+                    for l = 0 to n_tm_l - 1 do
+                      let n_dst = min g (Array.length tm.(l)) in
+                      let l_off = l * g in
+                      for dst = 0 to n_dst - 1 do
+                        let idx = l_off + dst in
+                        num_dense.(idx)
+                        <- num_dense.(idx) +. (w_e *. phi_e *. sig_mt *. tm.(l).(dst))
+                      done
+                    done))
               cont_mf6
-        | _ -> ()
       done;
       let denom_wf = F.to_float denom_w in
       if denom_wf > 0.0
@@ -333,7 +379,7 @@ let elastic_transfer_csr
           done
         done)
   done;
-  Array.init n_l (fun l -> csr_of_dense_slice ~g ~off:(l * g2) dense)
+  Array.init n_l (fun l -> csr_of_dense_slice ~keep_diag:(l = 0) ~g ~off:(l * g2) dense)
 ;;
 
 (* - collapse section - *)
@@ -385,6 +431,7 @@ let[@inline] [@zero_alloc] find_prob_table_idx
 let collapse_temp_block
   ?(allow_upscatter = false)
   ?(thermal_csr : Gendf.csr_scatter array option)
+  ?(mf3 : Mf3_xs.mf3_section list = [])
   ~(cfg : Njoy_pipeline.groupr_config)
   (ni : nuclide_inputs)
   (ti : temp_inputs)
@@ -427,8 +474,32 @@ let collapse_temp_block
     let cap_a = mk_arr () in
     let fis_a = mk_arr () in
     let oth_a = mk_arr () in
+    let n2n_a = mk_arr () in
+    let n3n_a = mk_arr () in
+    let np_a = mk_arr () in
+    let na_a = mk_arr () in
+    let inel_a = mk_arr () in
     let flx_a = mk_arr () in
     let inv_v_a = mk_arr () in
+    let find_mf3 mt = List.find_opt (fun (s : Mf3_xs.mf3_section) -> s.mt = mt) mf3 in
+    let mf3_16 = find_mf3 16 in
+    let mf3_17 = find_mf3 17 in
+    let mf3_103 = find_mf3 103 in
+    let mf3_107 = find_mf3 107 in
+    let mf3_4 = find_mf3 4 in
+    let mf3_inel_levels =
+      match mf3_4 with
+      | Some _ -> []
+      | None -> List.filter (fun (s : Mf3_xs.mf3_section) -> s.mt >= 51 && s.mt <= 91) mf3
+    in
+    let eval_mf3_opt opt e =
+      match opt with
+      | None -> 0.0
+      | Some sec ->
+        (match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
+         | Ok v -> Float.max 0.0 v
+         | Error _ -> 0.0)
+    in
     for iz = 0 to n_s0 - 1 do
       let s0 = Units.to_float cfg.sigma0_b.(iz) in
       let sd_opt =
@@ -460,6 +531,11 @@ let collapse_temp_block
         let mutable cap_sum = #0.0 in
         let mutable fis_sum = #0.0 in
         let mutable oth_sum = #0.0 in
+        let mutable n2n_sum = #0.0 in
+        let mutable n3n_sum = #0.0 in
+        let mutable np_sum = #0.0 in
+        let mutable na_sum = #0.0 in
+        let mutable inel_sum = #0.0 in
         let mutable iv_sum = #0.0 in
         for q = 0 to Iarray.length gl8_x - 1 do
           let e = 0.5 *. (e_hi +. e_lo +. (de *. Iarray.get gl8_x q)) in
@@ -520,6 +596,31 @@ let collapse_temp_block
           cap_sum <- F.add cap_sum (F.mul wu scp);
           fis_sum <- F.add fis_sum (F.mul wu sfs);
           oth_sum <- F.add oth_sum (F.mul wu sot);
+          if mf3 <> []
+          then (
+            if Option.is_some mf3_16
+            then n2n_sum <- F.add n2n_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_16 e)));
+            if Option.is_some mf3_17
+            then n3n_sum <- F.add n3n_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_17 e)));
+            if Option.is_some mf3_103
+            then np_sum <- F.add np_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_103 e)));
+            if Option.is_some mf3_107
+            then na_sum <- F.add na_sum (F.mul wu (F.of_float (eval_mf3_opt mf3_107 e)));
+            let s_inel =
+              match mf3_4 with
+              | Some _ -> eval_mf3_opt mf3_4 e
+              | None ->
+                List.fold_left
+                  (fun acc sec ->
+                    acc
+                    +.
+                    match Mf3_xs.eval_section_snapped sec ~tol:1e-12 e with
+                    | Ok v -> Float.max 0.0 v
+                    | Error _ -> 0.0)
+                  0.0
+                  mf3_inel_levels
+            in
+            if s_inel > 0.0 then inel_sum <- F.add inel_sum (F.mul wu (F.of_float s_inel)));
           (* MT=259 in NJOY s/m (Gendf divides by 100 to convert to s/cm) *)
           let v_m_s = 1.38316e4 *. sqrt e in
           iv_sum <- F.add iv_sum (F.div wu (F.of_float v_m_s))
@@ -534,7 +635,22 @@ let collapse_temp_block
           el_a.(idx) <- F.to_float el_sum *. inv;
           cap_a.(idx) <- F.to_float cap_sum *. inv;
           fis_a.(idx) <- F.to_float fis_sum *. inv;
-          oth_a.(idx) <- F.to_float oth_sum *. inv;
+          let oth_v = F.to_float oth_sum *. inv in
+          oth_a.(idx) <- oth_v;
+          n2n_a.(idx) <- F.to_float n2n_sum *. inv;
+          n3n_a.(idx) <- F.to_float n3n_sum *. inv;
+          let np_v = F.to_float np_sum *. inv in
+          let na_v = F.to_float na_sum *. inv in
+          let abs_oth = np_v +. na_v in
+          if abs_oth > oth_v && abs_oth > 0.0
+          then (
+            let sc = oth_v /. abs_oth in
+            np_a.(idx) <- np_v *. sc;
+            na_a.(idx) <- na_v *. sc)
+          else (
+            np_a.(idx) <- np_v;
+            na_a.(idx) <- na_v);
+          inel_a.(idx) <- F.to_float inel_sum *. inv;
           inv_v_a.(idx) <- F.to_float iv_sum *. inv)
       done
     done;
@@ -542,21 +658,43 @@ let collapse_temp_block
     Hashtbl.replace rx_by_mt 2 el_a;
     Hashtbl.replace rx_by_mt 102 cap_a;
     Hashtbl.replace rx_by_mt 18 fis_a;
-    if Array.exists (fun v -> v > 0.0) oth_a then Hashtbl.replace rx_by_mt 4 oth_a;
+    if Array.exists (fun v -> v > 0.0) n2n_a then Hashtbl.replace rx_by_mt 16 n2n_a;
+    if Array.exists (fun v -> v > 0.0) n3n_a then Hashtbl.replace rx_by_mt 17 n3n_a;
+    if Array.exists (fun v -> v > 0.0) np_a then Hashtbl.replace rx_by_mt 103 np_a;
+    if Array.exists (fun v -> v > 0.0) na_a then Hashtbl.replace rx_by_mt 107 na_a;
+    if Array.exists (fun v -> v > 0.0) inel_a
+    then Hashtbl.replace rx_by_mt 4 inel_a
+    else if Array.exists (fun v -> v > 0.0) oth_a
+    then Hashtbl.replace rx_by_mt 4 oth_a;
     Hashtbl.replace rx_by_mt 259 inv_v_a;
     Hashtbl.replace flux_by_mt 1 flx_a;
-    (* Nubar MT=452, 455, 456 *)
+    (* Nubar MT=452, 455, 456 (clamp tabulated queries to endpoints) *)
+    let eval_nubar_clamped (nb : Mf1_nubar.nubar_section) e =
+      match nb.data with
+      | Mf1_nubar.Tabulated tab ->
+        let n = Array.length tab.Endf_tab.x in
+        if n = 0
+        then 0.0
+        else if e <= tab.x.(0)
+        then Float.max 0.0 tab.y.(0)
+        else if e >= tab.x.(n - 1)
+        then Float.max 0.0 tab.y.(n - 1)
+        else (
+          match Mf1_nubar.eval_nubar nb e with
+          | Ok v -> Float.max 0.0 v
+          | Error _ -> 0.0)
+      | Mf1_nubar.Polynomial _ ->
+        (match Mf1_nubar.eval_nubar nb e with
+         | Ok v -> Float.max 0.0 v
+         | Error _ -> 0.0)
+    in
     let delayed_lambda_s_inv =
       List.fold_left
         (fun acc (nb : Mf1_nubar.nubar_section) ->
           let arr = mk_arr () in
           for grp = 0 to g - 1 do
             let e_mid = sqrt (bounds_f.(grp) *. bounds_f.(grp + 1)) in
-            let nu =
-              match Mf1_nubar.eval_nubar nb e_mid with
-              | Ok v -> Float.max 0.0 v
-              | Error _ -> 0.0
-            in
+            let nu = eval_nubar_clamped nb e_mid in
             for iz = 0 to n_s0 - 1 do
               arr.((iz * g) + grp) <- nu
             done
@@ -586,6 +724,7 @@ let collapse_temp_block
             ~mf4_el
             ~mf6_sections:ni.mf6
             ~sigma_other:ti.xs.other
+            ~mf3
             ())
       else [||]
     in
@@ -594,10 +733,47 @@ let collapse_temp_block
       | Some s -> Mf5_energy.group_spectrum s ~e_in_ev:1.0e6 bounds_f
       | None -> Array.make g 0.0
     in
-    let chi_delayed_by_family =
+    let chi_delayed_by_family, chi_delayed_abundances =
       match List.find_opt (fun (s : Mf5_energy.mf5_section) -> s.mt = 455) ni.mf5 with
-      | Some s -> Some (Mf5_energy.group_spectrum s ~e_in_ev:1.0e6 bounds_f)
-      | None -> None
+      | None -> None, None
+      | Some s ->
+        let nk = Array.length s.subsections in
+        if nk <= 1
+        then Some (Mf5_energy.group_spectrum s ~e_in_ev:1.0e6 bounds_f), None
+        else (
+          let chi_flat = Array.make (nk * g) 0.0 in
+          let abund = Array.make nk 0.0 in
+          let mutable p_sum = 0.0 in
+          for k = 0 to nk - 1 do
+            let sub = s.subsections.(k) in
+            let sub_sec = { Mf5_energy.mt = 455; subsections = [| sub |] } in
+            let sp = Mf5_energy.group_spectrum sub_sec ~e_in_ev:1.0e6 bounds_f in
+            Array.blit sp 0 chi_flat (k * g) g;
+            let p_k =
+              let tx = sub.p_e.Endf_tab.x in
+              let ty = sub.p_e.Endf_tab.y in
+              let tn = Array.length tx in
+              if tn = 0
+              then 1.0
+              else if 1.0e6 <= tx.(0)
+              then Float.max 0.0 ty.(0)
+              else if 1.0e6 >= tx.(tn - 1)
+              then Float.max 0.0 ty.(tn - 1)
+              else (
+                match Endf_tab.eval_tab1 sub.p_e 1.0e6 with
+                | Ok v -> Float.max 0.0 v
+                | Error _ -> 0.0)
+            in
+            abund.(k) <- p_k;
+            p_sum <- p_sum +. p_k
+          done;
+          let total_p = p_sum in
+          let norm_abund =
+            if total_p > 0.0
+            then Array.map (fun v -> v /. total_p) abund
+            else Array.make nk (1.0 /. float_of_int nk)
+          in
+          Some chi_flat, Some norm_abund)
     in
     let za = Nuclide_id.to_int ni.zai / 10 in
     let mat = za in
@@ -620,7 +796,7 @@ let collapse_temp_block
       ; delayed_lambda_s_inv
       ; nu_delayed_by_family = Hashtbl.create 1
       ; chi_delayed_by_family
-      ; chi_delayed_abundances = None
+      ; chi_delayed_abundances
       ; legendre_max = cfg.legendre_order_max
       })
 ;;
@@ -629,6 +805,7 @@ let collapse_nuclide
   ?(log = Atome_log.noop)
   ?(allow_upscatter = false)
   ?(thermal_csr : Gendf.csr_scatter array option)
+  ?(mf3 : Mf3_xs.mf3_section list = [])
   ~(cfg : Njoy_pipeline.groupr_config)
   (ni : nuclide_inputs)
   : (Gendf.gendf_nuclide, E.t) result
@@ -649,6 +826,7 @@ let collapse_nuclide
           collapse_temp_block
             ~allow_upscatter
             ?thermal_csr
+            ~mf3
             ~cfg
             ni
             sorted.(i)

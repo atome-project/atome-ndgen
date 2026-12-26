@@ -255,6 +255,31 @@ let collapse_to_errorr_tape
       []
       (List.rev entries)
   in
+  (* Deduplicate blocks by canonical unordered pair (min mt mt1, max mt mt1), transposing
+     if mt > mt1 so downstream covariance assembly never sees duplicate keys. *)
+  let seen_keys : (int * int, unit) Hashtbl.t = Hashtbl.create 16 in
+  let dedup_blocks =
+    List.rev blocks
+    |> List.filter_map (fun (b : Errorr.cov_block) ->
+      let a, c, mat_data =
+        if b.mt <= b.mt1
+        then b.mt, b.mt1, b.matrix
+        else (
+          let tr = Array.make (g * g) 0.0 in
+          for r = 0 to g - 1 do
+            for col = 0 to g - 1 do
+              tr.((col * g) + r) <- b.matrix.((r * g) + col)
+            done
+          done;
+          b.mt1, b.mt, tr)
+      in
+      let key = a, c in
+      if Hashtbl.mem seen_keys key
+      then None
+      else (
+        Hashtbl.add seen_keys key ();
+        Some { Errorr.mt = a; mt1 = c; mat1 = 0; matrix = mat_data }))
+  in
   { Errorr.mat
   ; za
   ; awr
@@ -263,7 +288,7 @@ let collapse_to_errorr_tape
   ; energy_bounds_ev
   ; xs_by_mt = []
   ; chi = None
-  ; blocks = List.rev blocks
+  ; blocks = dedup_blocks
   ; other_material_blocks = 0
   ; warnings = []
   }

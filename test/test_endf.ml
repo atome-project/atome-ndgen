@@ -417,8 +417,29 @@ let test_mf2_channel_kinematics () =
   (match phase_shift 1 r with
    | Ok phi -> Alcotest.(check (float 1e-12)) "phi_1" expected_phi1 phi
    | Error e -> Alcotest.fail (Atome_error.Mf2_resonance.to_string e));
-  (* Unsupported l *)
-  (match penetrability 3 r with
+  (* Higher orbital angular momentum l = 3 and l = 4 match closed-form ENDF-6 recurrence *)
+  (match penetrability 3 r, shift_factor 3 r, phase_shift 3 r with
+   | Ok p3, Ok s3, Ok phi3 ->
+     let r2 = r *. r in
+     let p2 = r *. r2 *. r2 /. (9.0 +. (3.0 *. r2) +. (r2 *. r2)) in
+     let s2 = -.(18.0 +. (3.0 *. r2)) /. (9.0 +. (3.0 *. r2) +. (r2 *. r2)) in
+     let lm_s = 3.0 -. s2 in
+     let den = (lm_s *. lm_s) +. (p2 *. p2) in
+     let exp_p3 = r2 *. p2 /. den in
+     let exp_s3 = (r2 *. lm_s /. den) -. 3.0 in
+     let exp_phi3 = r -. atan2 (3.0 *. r) (3.0 -. r2) -. atan2 p2 lm_s in
+     Alcotest.(check (float 1e-12)) "P_3" exp_p3 p3;
+     Alcotest.(check (float 1e-12)) "S_3" exp_s3 s3;
+     Alcotest.(check (float 1e-12)) "phi_3" exp_phi3 phi3
+   | _ -> Alcotest.fail "l=3 kinematics should succeed");
+  (match penetrability 4 r, shift_factor 4 r, phase_shift 4 r with
+   | Ok p4, Ok s4, Ok phi4 ->
+     Alcotest.(check bool) "P_4 > 0" true (p4 > 0.0 && Float.is_finite p4);
+     Alcotest.(check bool) "S_4 finite" true (Float.is_finite s4);
+     Alcotest.(check bool) "phi_4 finite" true (Float.is_finite phi4)
+   | _ -> Alcotest.fail "l=4 kinematics should succeed");
+  (* Unsupported negative l *)
+  (match penetrability (-1) r with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "expected unsupported-l error");
   ()
@@ -454,6 +475,7 @@ let test_mf2_slbw_resonance () =
     ; naps = 0
     ; spin
     ; ap_1e12cm = 0.0
+    ; ap_tab = None
     ; l_waves = [| lw |]
     ; rml = None
     }
@@ -794,6 +816,157 @@ let test_endf_tab_all_five_laws () =
   (match eval_tab2 tab2_single Float.nan 2.0 with
    | Error (Atome_error.Endf_tab.Out_of_range_query _) -> ()
    | _ -> Alcotest.fail "eval_tab2 (nz=1) must reject NaN z");
+  (* Real JEFF-3.3 ENDF-6 edge cases: TAB1 duplicate x-knot jump discontinuities, INT=22
+     (unit-base Lin_lin), and log interpolation fallback at zero thresholds. *)
+  let tab_disc =
+    String.concat
+      "\n"
+      [ " 0.000000+0 0.000000+0          0          0          1          4   1 3  2    1"
+      ; "          4         22                                               1 3  2    2"
+      ; " 1.000000+0 1.000000+1 2.250000+3 8.000000+0 2.250000+3 3.000000+0   1 3  2    3"
+      ; " 1.000000+4 2.000000+0                                               1 3  2    4"
+      ; "                                                                     1 0  0    5"
+      ]
+    ^ "\n"
+  in
+  (match Endf_record.read_tape tab_disc with
+   | Error e -> Alcotest.fail (Atome_error.Endf_record.to_string e)
+   | Ok tape ->
+     (match Endf_tab.parse_tab1_tape tape 0 with
+      | Error e -> Alcotest.fail (Atome_error.Endf_tab.to_string e)
+      | Ok (tab, _) ->
+        (match Endf_tab.eval_tab1 tab 2250.0 with
+         | Ok v -> Alcotest.(check (float 1e-12)) "right-limit at jump knot" 3.0 v
+         | Error e -> Alcotest.fail (Atome_error.Endf_tab.to_string e));
+        (match Endf_tab.eval_tab1 tab 2249.0 with
+         | Ok v ->
+           Alcotest.(check bool) "left branch near jump knot" true (v > 7.9 && v < 8.1)
+         | Error e -> Alcotest.fail (Atome_error.Endf_tab.to_string e))));
+  let tab_log_zero : Endf_tab.tab1 =
+    { c1 = 0.0
+    ; c2 = 0.0
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = 2; law = Log_log } |]
+    ; x = [| 1.0; 5.0 |]
+    ; y = [| 0.0; 10.0 |]
+    }
+  in
+  (match Endf_tab.eval_tab1 tab_log_zero 3.0 with
+   | Ok v -> Alcotest.(check bool) "log-log y=0 fallback finite" true (v > 0.0 && v < 10.0)
+   | Error e -> Alcotest.fail (Atome_error.Endf_tab.to_string e));
+  (* Strictly decreasing x must still be rejected *)
+  let tab_bad =
+    String.concat
+      "\n"
+      [ " 0.000000+0 0.000000+0          0          0          1          2   1 3  2    1"
+      ; "          2          2                                               1 3  2    2"
+      ; " 2.250000+3 1.000000+1 2.249000+3 8.000000+0                         1 3  2    3"
+      ; "                                                                     1 0  0    4"
+      ]
+    ^ "\n"
+  in
+  (match Endf_record.read_tape tab_bad with
+   | Error e -> Alcotest.fail (Atome_error.Endf_record.to_string e)
+   | Ok tape ->
+     (match Endf_tab.parse_tab1_tape tape 0 with
+      | Error (Atome_error.Endf_tab.Non_ascending_x _) -> ()
+      | _ -> Alcotest.fail "strictly decreasing TAB1 x must still be rejected"));
+  (* MF=2 LRU=0 (scattering radius only) parses cleanly *)
+  let lru0_tape =
+    String.concat
+      "\n"
+      [ " 6.000000+3 1.189690+1          0          0          1          0 600 2151    1"
+      ; " 6.000000+3 1.000000+0          0          0          1          0 600 2151    2"
+      ; " 1.000000-5 2.000000+7          0          0          0          0 600 2151    3"
+      ; " 0.000000+0 6.140000-1          0          0          0          0 600 2151    4"
+      ; "                                                                   600 0  0    5"
+      ]
+    ^ "\n"
+  in
+  (match Mf2_resonance.parse_string lru0_tape with
+   | Ok [ sec ] ->
+     Alcotest.(check int) "LRU=0 resolved empty" 0 (Array.length sec.resolved);
+     Alcotest.(check int) "LRU=0 unresolved empty" 0 (Array.length sec.unresolved)
+   | Ok _ -> Alcotest.fail "expected 1 section for LRU=0"
+   | Error e -> Alcotest.fail (Atome_error.Mf2_resonance.to_string e));
+  (* MF=2 NRO=1 (energy-dependent AP(E)) + signed AJ in MLBW *)
+  let nro1_tape =
+    String.concat
+      "\n"
+      [ " 2.605600+4 5.545443+1          0          0          1          02631 2151    1"
+      ; " 2.605600+4 1.000000+0          0          0          1          02631 2151    2"
+      ; " 1.000000-5 1.000000+5          1          2          1          02631 2151    3"
+      ; " 0.000000+0 0.000000+0          0          0          1          22631 2151    4"
+      ; "          2          2                                            2631 2151    5"
+      ; " 1.000000-5 5.400000-1 1.000000+5 5.600000-1                      2631 2151    6"
+      ; " 0.000000+0 5.500000-1          0          0          1          02631 2151    7"
+      ; " 5.545443+1 0.000000+0          0          0          6          12631 2151    8"
+      ; " 1.000000+3-5.000000-1 1.000000+0 5.000000-1 5.000000-1 0.000000+02631 2151    9"
+      ; "                                                                  2631 0  0   10"
+      ]
+    ^ "\n"
+  in
+  (match Mf2_resonance.parse_string nro1_tape with
+   | Ok [ sec ] ->
+     Alcotest.(check bool)
+       "NRO=1 parsed ap_tab"
+       true
+       (Option.is_some sec.resolved.(0).ap_tab);
+     (match Mf2_resonance.eval_section sec 500.0 with
+      | Ok (s_el, _, _) -> Alcotest.(check bool) "NRO=1 eval > 0" true (s_el > 0.0)
+      | Error e -> Alcotest.fail (Atome_error.Mf2_resonance.to_string e))
+   | Ok _ -> Alcotest.fail "expected 1 section for NRO=1"
+   | Error e -> Alcotest.fail (Atome_error.Mf2_resonance.to_string e));
+  (* RECONR across a 2250 eV jump discontinuity + redundant MT=101 filtering *)
+  let mf3_jump : Mf3_xs.mf3_section =
+    { mt = 102
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table =
+        { Endf_tab.c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { nbt = 4; law = Lin_lin } |]
+        ; x = [| 1.0; 2250.0; 2250.0; 10000.0 |]
+        ; y = [| 5.0; 4.0; 1.0; 0.5 |]
+        }
+    }
+  in
+  let mf3_redundant_101 : Mf3_xs.mf3_section =
+    { mt = 101
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table =
+        { Endf_tab.c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { nbt = 2; law = Lin_lin } |]
+        ; x = [| 1.0; 10000.0 |]
+        ; y = [| 999.0; 999.0 |]
+        }
+    }
+  in
+  (match
+     Reconr.reconstruct_resolved
+       ~mf2:None
+       ~mf3:[ mf3_jump; mf3_redundant_101 ]
+       ~cfg:Njoy_pipeline.default_reconr_config
+   with
+   | Error e -> Alcotest.fail (Atome_error.Reconr.to_string e)
+   | Ok nuc ->
+     Alcotest.(check (float 1e-12))
+       "redundant MT=101 filtered out"
+       5.0
+       (Reconr.eval_linear nuc.total.grid 1.0);
+     Alcotest.(check (float 1e-9))
+       "right limit at 2250 eV preserved"
+       1.0
+       (Reconr.eval_linear nuc.total.grid 2250.0));
   (* Non-ascending TAB2 z rejected by parse_tab2_tape *)
   let bad_tab2 =
     String.concat
@@ -951,6 +1124,7 @@ let test_mf2_physics_and_mlbw () =
       ; naps
       ; spin = 0.0
       ; ap_1e12cm
+      ; ap_tab = None
       ; l_waves = [| lw |]
       ; rml = None
       }
@@ -1155,6 +1329,7 @@ let test_mf2_reich_moore_and_rml () =
            ; naps = 0
            ; spin = 0.0
            ; ap_1e12cm = 0.94
+           ; ap_tab = None
            ; l_waves =
                [| { l = 0
                   ; awri = 237.0

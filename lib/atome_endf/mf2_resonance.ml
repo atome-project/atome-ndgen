@@ -91,6 +91,7 @@ type resolved_range =
   ; naps : int
   ; spin : float
   ; ap_1e12cm : float
+  ; ap_tab : Endf_tab.tab1 option
   ; l_waves : l_wave array
   ; rml : rml_data option
   }
@@ -162,9 +163,13 @@ type prepared_rm_group =
 type prepared_l_wave =
   { l : int
   ; awri : float
+  ; naps : int
   ; k_scale : float
   ; a_ch : float
   ; a_sc : float
+  ; ap_tab_x : float iarray
+  ; ap_tab_y : float iarray
+  ; use_ap_tab_for_sc : bool
   ; weight_l : float
   ; sum_g : float
   ; bw_groups : prepared_bw_group iarray
@@ -316,13 +321,86 @@ let[@cold] err_unsupported_formalism lrf : ('a, E.t) result =
 
 let[@cold] err_unsupported_nro nro : ('a, E.t) result = Error (E.Unsupported_nro nro)
 
-let[@inline] [@zero_alloc] phase_shift_l012_u (l : int) (r : float#) : float# =
+let[@inline] [@zero_alloc] phase_shift_l_u (l : int) (r : float#) : float# =
   match l with
   | 0 -> r
   | 1 -> F.sub r (F.of_float (atan (F.to_float r)))
-  | _ ->
+  | 2 ->
     let r2 = F.mul r r in
     F.sub r (F.of_float (atan2 (F.to_float (F.mul #3.0 r)) (F.to_float (F.sub #3.0 r2))))
+  | _ ->
+    let rf = F.to_float r in
+    let r2 = rf *. rf in
+    let r4 = r2 *. r2 in
+    let den2 = 9.0 +. (3.0 *. r2) +. r4 in
+    let mutable p = rf *. r4 /. den2 in
+    let mutable s = -.(18.0 +. (3.0 *. r2)) /. den2 in
+    let mutable phi = rf -. atan2 (3.0 *. rf) (3.0 -. r2) in
+    for k = 3 to l do
+      let fk = float_of_int k in
+      let lm_s = fk -. s in
+      phi <- phi -. atan2 p lm_s;
+      let denom = (lm_s *. lm_s) +. (p *. p) in
+      let next_p = r2 *. p /. denom in
+      let next_s = (r2 *. lm_s /. denom) -. fk in
+      p <- next_p;
+      s <- next_s
+    done;
+    F.of_float phi
+;;
+
+let[@inline] [@zero_alloc] eval_iarray_ap_u
+  (xs : float iarray)
+  (ys : float iarray)
+  (e_ev_u : float#)
+  : float#
+  =
+  let n = Iarray.length xs in
+  if n = 0
+  then #0.0
+  else (
+    let e = F.to_float e_ev_u in
+    if e <= Iarray.get xs 0
+    then F.of_float (Iarray.get ys 0)
+    else if e >= Iarray.get xs (n - 1)
+    then F.of_float (Iarray.get ys (n - 1))
+    else (
+      let mutable lo = 0 in
+      let mutable hi = n - 1 in
+      while hi - lo > 1 do
+        let mid = (lo + hi) lsr 1 in
+        if Iarray.get xs mid <= e then lo <- mid else hi <- mid
+      done;
+      let x0 = Iarray.get xs lo in
+      let x1 = Iarray.get xs (lo + 1) in
+      let y0 = Iarray.get ys lo in
+      let y1 = Iarray.get ys (lo + 1) in
+      if x1 <= x0
+      then F.of_float y0
+      else F.of_float (y0 +. ((y1 -. y0) *. (e -. x0) /. (x1 -. x0)))))
+;;
+
+let[@inline] [@zero_alloc] eval_ap_tab_clamped_u (tab : Endf_tab.tab1) (e_ev_u : float#)
+  : float#
+  =
+  let x = tab.Endf_tab.x in
+  let y = tab.Endf_tab.y in
+  let n = Array.length x in
+  if n = 0
+  then #0.0
+  else (
+    let e_ev = F.to_float e_ev_u in
+    if e_ev <= x.(0)
+    then F.of_float y.(0)
+    else if e_ev >= x.(n - 1)
+    then F.of_float y.(n - 1)
+    else (
+      let #(ok, v) = Endf_tab.eval_tab1_fast_u tab e_ev_u in
+      if ok then v else F.of_float y.(0)))
+;;
+
+let eval_ap_tab_clamped (tab : Endf_tab.tab1) (e_ev : float) : float =
+  F.to_float (eval_ap_tab_clamped_u tab (F.of_float e_ev))
 ;;
 
 (** Inverts a [1x1], [2x2], or [3x3] complex matrix [(m_re, m_im)] directly into
@@ -590,57 +668,89 @@ let[@inline] effective_radius (awri : float) (ap_1e12cm : float) : float =
 ;;
 
 let[@inline] channel_radius (naps : int) (awri : float) (ap_1e12cm : float) : float =
-  if naps = 1 && ap_1e12cm > 0.0 then ap_1e12cm else default_scattering_radius awri
+  if (naps = 1 || naps = 2) && ap_1e12cm > 0.0
+  then ap_1e12cm
+  else default_scattering_radius awri
 ;;
 
 let[@inline] rho (awri : float) (ap_1e12cm : float) (e_ev : float) : float =
   wave_number awri e_ev *. effective_radius awri ap_1e12cm
 ;;
 
-let[@inline] [@zero_alloc] penetrability_l012 (l : int) (r : float#) : float# =
+let[@inline] [@zero_alloc] penetrability_l_u (l : int) (r : float#) : float# =
   match l with
   | 0 -> r
   | 1 ->
     let r2 = F.mul r r in
     F.div (F.mul r r2) (F.add #1.0 r2)
-  | _ ->
+  | 2 ->
     let r2 = F.mul r r in
     let r4 = F.mul r2 r2 in
     F.div (F.mul r r4) (F.add (F.add #9.0 (F.mul #3.0 r2)) r4)
+  | _ ->
+    let rf = F.to_float r in
+    let r2 = rf *. rf in
+    let r4 = r2 *. r2 in
+    let den2 = 9.0 +. (3.0 *. r2) +. r4 in
+    let mutable p = rf *. r4 /. den2 in
+    let mutable s = -.(18.0 +. (3.0 *. r2)) /. den2 in
+    for k = 3 to l do
+      let fk = float_of_int k in
+      let lm_s = fk -. s in
+      let denom = (lm_s *. lm_s) +. (p *. p) in
+      let next_p = r2 *. p /. denom in
+      let next_s = (r2 *. lm_s /. denom) -. fk in
+      p <- next_p;
+      s <- next_s
+    done;
+    F.of_float p
 ;;
 
-let[@inline] [@zero_alloc] shift_factor_l012 (l : int) (r : float#) : float# =
+let[@inline] [@zero_alloc] shift_factor_l_u (l : int) (r : float#) : float# =
   match l with
   | 0 -> #0.0
   | 1 ->
     let r2 = F.mul r r in
     F.div (F.of_float (-1.0)) (F.add #1.0 r2)
-  | _ ->
+  | 2 ->
     let r2 = F.mul r r in
     let r4 = F.mul r2 r2 in
     F.div (F.neg (F.add #18.0 (F.mul #3.0 r2))) (F.add (F.add #9.0 (F.mul #3.0 r2)) r4)
+  | _ ->
+    let rf = F.to_float r in
+    let r2 = rf *. rf in
+    let r4 = r2 *. r2 in
+    let den2 = 9.0 +. (3.0 *. r2) +. r4 in
+    let mutable p = rf *. r4 /. den2 in
+    let mutable s = -.(18.0 +. (3.0 *. r2)) /. den2 in
+    for k = 3 to l do
+      let fk = float_of_int k in
+      let lm_s = fk -. s in
+      let denom = (lm_s *. lm_s) +. (p *. p) in
+      let next_p = r2 *. p /. denom in
+      let next_s = (r2 *. lm_s /. denom) -. fk in
+      p <- next_p;
+      s <- next_s
+    done;
+    F.of_float s
 ;;
 
 let[@inline] penetrability (l : int) (r : float) : (float, E.t) result =
-  match l with
-  | 0 | 1 | 2 -> Ok (F.to_float (penetrability_l012 l (F.of_float r)))
-  | _ -> err_unsupported_l l
+  if l < 0
+  then err_unsupported_l l
+  else Ok (F.to_float (penetrability_l_u l (F.of_float r)))
 ;;
 
 let[@inline] shift_factor (l : int) (r : float) : (float, E.t) result =
-  match l with
-  | 0 | 1 | 2 -> Ok (F.to_float (shift_factor_l012 l (F.of_float r)))
-  | _ -> err_unsupported_l l
+  if l < 0
+  then err_unsupported_l l
+  else Ok (F.to_float (shift_factor_l_u l (F.of_float r)))
 ;;
 
 let[@inline] phase_shift (l : int) (r : float) : (float, E.t) result =
-  match l with
-  | 0 -> Ok r
-  | 1 -> Ok (r -. atan r)
-  | 2 ->
-    let r2 = r *. r in
-    Ok (r -. atan2 (3.0 *. r) (3.0 -. r2))
-  | _ -> err_unsupported_l l
+  if l < 0
+  then err_unsupported_l l
+  else Ok (F.to_float (phase_shift_l_u l (F.of_float r)))
 ;;
 
 (* - resonance evaluation section - *)
@@ -661,9 +771,34 @@ let[@cold] err_opt_bad_l (l : int) : E.t option = Some (E.Unsupported_l_value l)
 let[@cold] err_opt_trunc (msg : string) : E.t option = Some (E.Truncated_section msg)
 let[@cold] err_opt_bad_formalism lrf : E.t option = Some (E.Unsupported_formalism lrf)
 
+let[@inline] [@zero_alloc] resolve_radii_u
+  ~(naps : int)
+  ~(ap_tab : Endf_tab.tab1 option)
+  ~(awri : float)
+  ~(ap_1e12cm : float#)
+  ~(apl_override : float)
+  ~(e_ev_u : float#)
+  : #(float# * float#)
+  =
+  let ap_f = F.to_float ap_1e12cm in
+  match ap_tab with
+  | None ->
+    let ap_l = if apl_override > 0.0 then apl_override else ap_f in
+    #(F.of_float (channel_radius naps awri ap_f), F.of_float (effective_radius awri ap_l))
+  | Some tab ->
+    let v = F.to_float (eval_ap_tab_clamped_u tab e_ev_u) in
+    let ap_ef = if v > 0.0 then v else ap_f in
+    let ap_l = if apl_override > 0.0 then apl_override else ap_ef in
+    let a_ch =
+      if naps = 1 then effective_radius awri ap_ef else channel_radius naps awri ap_f
+    in
+    #(F.of_float a_ch, F.of_float (effective_radius awri ap_l))
+;;
+
 let slbw_l_wave_u
   ~(scratch : eval_scratch)
   ~(naps : int)
+  ~(ap_tab : Endf_tab.tab1 option)
   (lw : l_wave)
   (ap_1e12cm : float#)
   (spin : float#)
@@ -675,15 +810,17 @@ let slbw_l_wave_u
   then err_opt_non_pos e_ev
   else if (not (Float.is_finite lw.awri)) || lw.awri <= 0.0
   then err_opt_trunc "non-positive or non-finite AWRI"
-  else if lw.l < 0 || lw.l > 2
+  else if lw.l < 0
   then err_opt_bad_l lw.l
   else (
     let l = lw.l in
-    let ap_f = F.to_float ap_1e12cm in
+    let #(a_ch_u, a_sc_u) =
+      resolve_radii_u ~naps ~ap_tab ~awri:lw.awri ~ap_1e12cm ~apl_override:0.0 ~e_ev_u
+    in
+    let a_ch = F.to_float a_ch_u in
+    let a_sc = F.to_float a_sc_u in
     let k = F.to_float (wave_number_u (F.of_float lw.awri) e_ev_u) in
-    let a_ch = channel_radius naps lw.awri ap_f in
-    let a_sc = effective_radius lw.awri ap_f in
-    let phi_e = F.to_float (phase_shift_l012_u l (F.of_float (k *. a_sc))) in
+    let phi_e = F.to_float (phase_shift_l_u l (F.of_float (k *. a_sc))) in
     let sin_phi = sin phi_e in
     let sin_sq_phi = sin_phi *. sin_phi in
     let ob = scratch.out_buf in
@@ -696,8 +833,8 @@ let slbw_l_wave_u
     else (
       let pi_over_k2 = pi /. (k *. k) in
       let sigma_pot = float_of_int ((2 * l) + 1) *. (4.0 *. pi_over_k2) *. sin_sq_phi in
-      let p_e = F.to_float (penetrability_l012 l (F.of_float (k *. a_ch))) in
-      let s_e = F.to_float (shift_factor_l012 l (F.of_float (k *. a_ch))) in
+      let p_e = F.to_float (penetrability_l_u l (F.of_float (k *. a_ch))) in
+      let s_e = F.to_float (shift_factor_l_u l (F.of_float (k *. a_ch))) in
       let sin_2phi = sin (2.0 *. phi_e) in
       let k_coeff = k_constant *. (lw.awri /. (lw.awri +. 1.0)) *. a_ch in
       let res_arr = lw.resonances_bw in
@@ -715,15 +852,15 @@ let slbw_l_wave_u
         then err_opt <- err_opt_non_pos er_raw
         else (
           let r_ch_er = k_coeff *. sqrt er_abs in
-          let p_er = F.to_float (penetrability_l012 l (F.of_float r_ch_er)) in
+          let p_er = F.to_float (penetrability_l_u l (F.of_float r_ch_er)) in
           if p_er <= 0.0
           then err_opt <- err_opt_non_pos er_abs
           else (
-            let s_er = F.to_float (shift_factor_l012 l (F.of_float r_ch_er)) in
+            let s_er = F.to_float (shift_factor_l_u l (F.of_float r_ch_er)) in
             let gn_e = res.gn_ev *. p_e /. p_er in
             let gt_e = gn_e +. res.gg_ev +. res.gf_ev in
             let er_shifted = er_raw +. ((s_er -. s_e) /. (2.0 *. p_er) *. res.gn_ev) in
-            let g = F.to_float (spin_factor_u (F.of_float res.aj) spin) in
+            let g = F.to_float (spin_factor_u (F.of_float (abs_float res.aj)) spin) in
             let diff = e_ev -. er_shifted in
             let denom = (diff *. diff) +. (0.25 *. gt_e *. gt_e) in
             if denom > 0.0
@@ -803,6 +940,7 @@ let[@cold] ensure_rml_mat_scratch (scratch : eval_scratch) (nn : int) =
 let mlbw_l_wave_u
   ~(scratch : eval_scratch)
   ~(naps : int)
+  ~(ap_tab : Endf_tab.tab1 option)
   (lw : l_wave)
   (ap_1e12cm : float#)
   (spin : float#)
@@ -814,15 +952,17 @@ let mlbw_l_wave_u
   then err_opt_non_pos e_ev
   else if (not (Float.is_finite lw.awri)) || lw.awri <= 0.0
   then err_opt_trunc "non-positive or non-finite AWRI"
-  else if lw.l < 0 || lw.l > 2
+  else if lw.l < 0
   then err_opt_bad_l lw.l
   else (
     let l = lw.l in
-    let ap_f = F.to_float ap_1e12cm in
+    let #(a_ch_u, a_sc_u) =
+      resolve_radii_u ~naps ~ap_tab ~awri:lw.awri ~ap_1e12cm ~apl_override:0.0 ~e_ev_u
+    in
+    let a_ch = F.to_float a_ch_u in
+    let a_sc = F.to_float a_sc_u in
     let k = F.to_float (wave_number_u (F.of_float lw.awri) e_ev_u) in
-    let a_ch = channel_radius naps lw.awri ap_f in
-    let a_sc = effective_radius lw.awri ap_f in
-    let phi_e = F.to_float (phase_shift_l012_u l (F.of_float (k *. a_sc))) in
+    let phi_e = F.to_float (phase_shift_l_u l (F.of_float (k *. a_sc))) in
     let ob = scratch.out_buf in
     if k <= 0.0
     then (
@@ -833,8 +973,8 @@ let mlbw_l_wave_u
     else (
       let pi_over_k2 = pi /. (k *. k) in
       let pi_over_k2_u = F.of_float pi_over_k2 in
-      let p_e = F.to_float (penetrability_l012 l (F.of_float (k *. a_ch))) in
-      let s_e = F.to_float (shift_factor_l012 l (F.of_float (k *. a_ch))) in
+      let p_e = F.to_float (penetrability_l_u l (F.of_float (k *. a_ch))) in
+      let s_e = F.to_float (shift_factor_l_u l (F.of_float (k *. a_ch))) in
       let k_coeff = k_constant *. (lw.awri /. (lw.awri +. 1.0)) *. a_ch in
       let spin_u = spin in
       let res_arr = lw.resonances_bw in
@@ -852,15 +992,15 @@ let mlbw_l_wave_u
         then err_opt <- err_opt_non_pos er_raw
         else (
           let r_ch_er = k_coeff *. sqrt er_abs in
-          let p_er = F.to_float (penetrability_l012 l (F.of_float r_ch_er)) in
+          let p_er = F.to_float (penetrability_l_u l (F.of_float r_ch_er)) in
           if p_er <= 0.0
           then err_opt <- err_opt_non_pos er_abs
           else (
-            let s_er = F.to_float (shift_factor_l012 l (F.of_float r_ch_er)) in
+            let s_er = F.to_float (shift_factor_l_u l (F.of_float r_ch_er)) in
             let gn_e = res.gn_ev *. p_e /. p_er in
             let gt_e = gn_e +. res.gg_ev +. res.gf_ev in
             let er_shifted = er_raw +. ((s_er -. s_e) /. (2.0 *. p_er) *. res.gn_ev) in
-            let g_j = F.to_float (spin_factor_u (F.of_float res.aj) spin_u) in
+            let g_j = F.to_float (spin_factor_u (F.of_float (abs_float res.aj)) spin_u) in
             let diff = e_ev -. er_shifted in
             let denom = (diff *. diff) +. (0.25 *. gt_e *. gt_e) in
             let mutable g_add = #0.0 in
@@ -906,7 +1046,8 @@ let mlbw_l_wave_u
         let grp_h = scratch.grp_h in
         let mutable sum_g = #0.0 in
         for g_i = 0 to n_grp - 1 do
-          sum_g <- F.add sum_g (spin_factor_u (F.of_float grp_aj.(g_i)) spin_u)
+          sum_g
+          <- F.add sum_g (spin_factor_u (F.of_float (abs_float grp_aj.(g_i))) spin_u)
         done;
         let weight_l = float_of_int ((2 * l) + 1) in
         let rem = weight_l -. F.to_float sum_g in
@@ -916,7 +1057,7 @@ let mlbw_l_wave_u
           let pot_rem = F.of_float (Float.max 0.0 rem *. (4.0 *. sin_phi *. sin_phi)) in
           let mutable grp_sum = #0.0 in
           for g_i = 0 to n_grp - 1 do
-            let g_j = spin_factor_u (F.of_float grp_aj.(g_i)) spin_u in
+            let g_j = spin_factor_u (F.of_float (abs_float grp_aj.(g_i))) spin_u in
             let re = grp_g.(g_i) -. two_sin_sq in
             let im = grp_h.(g_i) +. sin_2phi in
             grp_sum <- F.add grp_sum (F.mul g_j (F.of_float ((re *. re) +. (im *. im))))
@@ -926,7 +1067,7 @@ let mlbw_l_wave_u
           let pot_all = F.of_float (weight_l *. (4.0 *. sin_phi *. sin_phi)) in
           let mutable grp_sum = #0.0 in
           for g_i = 0 to n_grp - 1 do
-            let g_j = spin_factor_u (F.of_float grp_aj.(g_i)) spin_u in
+            let g_j = spin_factor_u (F.of_float (abs_float grp_aj.(g_i))) spin_u in
             let gj_amp = grp_g.(g_i) in
             let hj_amp = grp_h.(g_i) in
             grp_sum
@@ -953,6 +1094,7 @@ let mlbw_l_wave_u
 let reich_moore_l_wave_u
   ~(scratch : eval_scratch)
   ~(naps : int)
+  ~(ap_tab : Endf_tab.tab1 option)
   (lw : l_wave)
   (ap_1e12cm : float#)
   (spin : float#)
@@ -964,14 +1106,21 @@ let reich_moore_l_wave_u
   then err_opt_non_pos e_ev
   else if (not (Float.is_finite lw.awri)) || lw.awri <= 0.0
   then err_opt_trunc "non-positive or non-finite AWRI"
-  else if lw.l < 0 || lw.l > 2
+  else if lw.l < 0
   then err_opt_bad_l lw.l
   else (
     let l = lw.l in
-    let ap_f = F.to_float ap_1e12cm in
-    let ap_l = if lw.apl_1e12cm > 0.0 then lw.apl_1e12cm else ap_f in
-    let a_ch = channel_radius naps lw.awri ap_f in
-    let a_sc = effective_radius lw.awri ap_l in
+    let #(a_ch_u, a_sc_u) =
+      resolve_radii_u
+        ~naps
+        ~ap_tab
+        ~awri:lw.awri
+        ~ap_1e12cm
+        ~apl_override:lw.apl_1e12cm
+        ~e_ev_u
+    in
+    let a_ch = F.to_float a_ch_u in
+    let a_sc = F.to_float a_sc_u in
     let k_e = F.to_float (wave_number_u (F.of_float lw.awri) e_ev_u) in
     let ob = scratch.out_buf in
     if k_e <= 0.0
@@ -981,8 +1130,8 @@ let reich_moore_l_wave_u
       ob.(2) <- 0.0;
       None)
     else (
-      let p_e = F.to_float (penetrability_l012 l (F.of_float (k_e *. a_ch))) in
-      let phi_e = F.to_float (phase_shift_l012_u l (F.of_float (k_e *. a_sc))) in
+      let p_e = F.to_float (penetrability_l_u l (F.of_float (k_e *. a_ch))) in
+      let phi_e = F.to_float (phase_shift_l_u l (F.of_float (k_e *. a_sc))) in
       let k_coeff = k_constant *. (lw.awri /. (lw.awri +. 1.0)) *. a_ch in
       let pi_over_k2 = pi /. (k_e *. k_e) in
       let e2phi_re = cos (-2.0 *. phi_e) in
@@ -1060,7 +1209,7 @@ let reich_moore_l_wave_u
           then err_opt <- err_opt_non_pos er_raw
           else (
             let p_er =
-              F.to_float (penetrability_l012 l (F.of_float (k_coeff *. sqrt er_abs)))
+              F.to_float (penetrability_l_u l (F.of_float (k_coeff *. sqrt er_abs)))
             in
             if p_er <= 0.0
             then err_opt <- err_opt_non_pos er_abs
@@ -1243,15 +1392,15 @@ let eval_rml_range_u
               then (
                 p_e_arr.(ch_k) <- 1.0;
                 phi_arr.(ch_k) <- 0.0)
-              else if ch.l < 0 || ch.l > 2
+              else if ch.l < 0
               then err_opt <- err_opt_bad_l ch.l
               else (
                 let a_ch = effective_radius awri ch.apt in
                 let a_sc = effective_radius awri ch.ape in
                 p_e_arr.(ch_k)
-                <- F.to_float (penetrability_l012 ch.l (F.of_float (k_e *. a_ch)));
+                <- F.to_float (penetrability_l_u ch.l (F.of_float (k_e *. a_ch)));
                 phi_arr.(ch_k)
-                <- F.to_float (phase_shift_l012_u ch.l (F.of_float (k_e *. a_sc))));
+                <- F.to_float (phase_shift_l_u ch.l (F.of_float (k_e *. a_sc))));
               ch_k <- ch_k + 1
             done;
             if Option.is_none err_opt
@@ -1288,7 +1437,7 @@ let eval_rml_range_u
                     then amps.(k) <- Float.copy_sign (sqrt (0.5 *. abs_float gval)) gval
                     else if rml.ifg = 0
                     then amps.(k) <- gval *. sqrt (Float.max 0.0 p_e_arr.(k))
-                    else if ch.l < 0 || ch.l > 2
+                    else if ch.l < 0
                     then err_opt <- err_opt_bad_l ch.l
                     else (
                       let a_ch = effective_radius awri ch.apt in
@@ -1296,7 +1445,7 @@ let eval_rml_range_u
                         F.to_float (wave_number_u (F.of_float awri) (F.of_float er_abs))
                       in
                       let p_er =
-                        F.to_float (penetrability_l012 ch.l (F.of_float (k_er *. a_ch)))
+                        F.to_float (penetrability_l_u ch.l (F.of_float (k_er *. a_ch)))
                       in
                       let ratio = if p_er > 0.0 then p_e_arr.(k) /. p_er else 1.0 in
                       amps.(k)
@@ -1443,10 +1592,19 @@ let eval_resolved_range_u
           let lw = rr.l_waves.(i) in
           let lw_err =
             match rr.formalism with
-            | Slbw -> slbw_l_wave_u ~scratch ~naps:rr.naps lw ap_u spin_u e_ev_u
-            | Mlbw -> mlbw_l_wave_u ~scratch ~naps:rr.naps lw ap_u spin_u e_ev_u
+            | Slbw ->
+              slbw_l_wave_u ~scratch ~naps:rr.naps ~ap_tab:rr.ap_tab lw ap_u spin_u e_ev_u
+            | Mlbw ->
+              mlbw_l_wave_u ~scratch ~naps:rr.naps ~ap_tab:rr.ap_tab lw ap_u spin_u e_ev_u
             | Reich_moore ->
-              reich_moore_l_wave_u ~scratch ~naps:rr.naps lw ap_u spin_u e_ev_u
+              reich_moore_l_wave_u
+                ~scratch
+                ~naps:rr.naps
+                ~ap_tab:rr.ap_tab
+                lw
+                ap_u
+                spin_u
+                e_ev_u
             | Rml -> None
           in
           match lw_err with
@@ -1552,7 +1710,7 @@ let prepare_bw_groups
       then err_opt <- err_opt_non_pos er_raw
       else (
         let r_ch_er = k_coeff *. sqrt er_abs in
-        let p_er = F.to_float (penetrability_l012 l (F.of_float r_ch_er)) in
+        let p_er = F.to_float (penetrability_l_u l (F.of_float r_ch_er)) in
         if p_er <= 0.0
         then err_opt <- err_opt_non_pos er_abs
         else (
@@ -1609,8 +1767,8 @@ let prepare_bw_groups
         let res = res_arr.(ri) in
         let er_raw = Units.to_float res.er_ev in
         let r_ch_er = k_coeff *. sqrt (abs_float er_raw) in
-        let p_er = F.to_float (penetrability_l012 l (F.of_float r_ch_er)) in
-        let s_er = F.to_float (shift_factor_l012 l (F.of_float r_ch_er)) in
+        let p_er = F.to_float (penetrability_l_u l (F.of_float r_ch_er)) in
+        let s_er = F.to_float (shift_factor_l_u l (F.of_float r_ch_er)) in
         let inv_per = 1.0 /. p_er in
         let gn_over_per = res.gn_ev *. inv_per in
         let gn_over_2per = 0.5 *. gn_over_per in
@@ -1628,7 +1786,7 @@ let prepare_bw_groups
       let groups =
         Array.init n_grp (fun g ->
           let aj = grp_aj.(g) in
-          let g_j = F.to_float (spin_factor_u (F.of_float aj) spin_u) in
+          let g_j = F.to_float (spin_factor_u (F.of_float (abs_float aj)) spin_u) in
           sum_g_arr.(0) <- sum_g_arr.(0) +. g_j;
           { aj
           ; g_j
@@ -1672,7 +1830,7 @@ let prepare_rm_groups
       then err_opt <- err_opt_non_pos er_raw
       else (
         let p_er =
-          F.to_float (penetrability_l012 l (F.of_float (k_coeff *. sqrt er_abs)))
+          F.to_float (penetrability_l_u l (F.of_float (k_coeff *. sqrt er_abs)))
         in
         if p_er <= 0.0
         then err_opt <- err_opt_non_pos er_abs
@@ -1741,7 +1899,7 @@ let prepare_rm_groups
         let er_raw = Units.to_float r.er_ev in
         let p_er =
           F.to_float
-            (penetrability_l012 l (F.of_float (k_coeff *. sqrt (abs_float er_raw))))
+            (penetrability_l_u l (F.of_float (k_coeff *. sqrt (abs_float er_raw))))
         in
         er_a.(g).(p) <- er_raw;
         sh_gn_a.(g).(p) <- sqrt (0.5 *. Float.max 0.0 (r.gn_ev /. p_er));
@@ -1825,7 +1983,7 @@ let prepare_rml (rr : resolved_range) (rml : rml_data) : (prepared_rml, E.t) res
         while ch_k < m && Option.is_none err_opt do
           let ch = sg.channels.(parts.(ch_k)) in
           let pair = rml.pairs.(ch.ppi - 1) in
-          if pair.pnt <> 0 && (ch.l < 0 || ch.l > 2)
+          if pair.pnt <> 0 && ch.l < 0
           then err_opt <- err_opt_bad_l ch.l
           else
             ch_arr.(ch_k)
@@ -1877,7 +2035,7 @@ let prepare_rml (rr : resolved_range) (rml : rml_data) : (prepared_rml, E.t) res
                   use_pe.(k) <- true)
                 else (
                   let p_er =
-                    F.to_float (penetrability_l012 pc.l (F.of_float (k_er *. pc.a_ch)))
+                    F.to_float (penetrability_l_u pc.l (F.of_float (k_er *. pc.a_ch)))
                   in
                   if p_er > 0.0
                   then (
@@ -1953,12 +2111,21 @@ let prepare_section (sec : mf2_section) : (prepared_section, E.t) result =
                 }))
      | Slbw | Mlbw | Reich_moore ->
        let n_lw = Array.length rr.l_waves in
+       let ap_tab_x, ap_tab_y =
+         match rr.ap_tab with
+         | None -> Iarray.of_array [||], Iarray.of_array [||]
+         | Some tab -> Iarray.of_array tab.Endf_tab.x, Iarray.of_array tab.Endf_tab.y
+       in
        let empty_lw =
          { l = 0
          ; awri = 1.0
+         ; naps = 0
          ; k_scale = 0.0
          ; a_ch = 0.0
          ; a_sc = 0.0
+         ; ap_tab_x = Iarray.of_array [||]
+         ; ap_tab_y = Iarray.of_array [||]
+         ; use_ap_tab_for_sc = false
          ; weight_l = 1.0
          ; sum_g = 0.0
          ; bw_groups = Iarray.of_array [||]
@@ -1972,11 +2139,18 @@ let prepare_section (sec : mf2_section) : (prepared_section, E.t) result =
          let lw = rr.l_waves.(li) in
          if (not (Float.is_finite lw.awri)) || lw.awri <= 0.0
          then err_opt <- err_opt_trunc "non-positive or non-finite AWRI"
-         else if lw.l < 0 || lw.l > 2
+         else if lw.l < 0
          then err_opt <- err_opt_bad_l lw.l
          else (
            let k_scale = k_constant *. (lw.awri /. (lw.awri +. 1.0)) in
            let a_ch = channel_radius rr.naps lw.awri rr.ap_1e12cm in
+           let use_ap_tab_for_sc =
+             Iarray.length ap_tab_x > 0
+             &&
+             match rr.formalism with
+             | Reich_moore -> lw.apl_1e12cm <= 0.0
+             | Slbw | Mlbw | Rml -> true
+           in
            let ap_sc =
              match rr.formalism with
              | Reich_moore when lw.apl_1e12cm > 0.0 -> lw.apl_1e12cm
@@ -1993,9 +2167,13 @@ let prepare_section (sec : mf2_section) : (prepared_section, E.t) result =
                 lw_buf.(li)
                 <- { l = lw.l
                    ; awri = lw.awri
+                   ; naps = rr.naps
                    ; k_scale
                    ; a_ch
                    ; a_sc
+                   ; ap_tab_x
+                   ; ap_tab_y
+                   ; use_ap_tab_for_sc
                    ; weight_l
                    ; sum_g
                    ; bw_groups = Iarray.of_array [||]
@@ -2008,9 +2186,13 @@ let prepare_section (sec : mf2_section) : (prepared_section, E.t) result =
                 lw_buf.(li)
                 <- { l = lw.l
                    ; awri = lw.awri
+                   ; naps = rr.naps
                    ; k_scale
                    ; a_ch
                    ; a_sc
+                   ; ap_tab_x
+                   ; ap_tab_y
+                   ; use_ap_tab_for_sc
                    ; weight_l
                    ; sum_g
                    ; bw_groups
@@ -2049,14 +2231,22 @@ let[@zero_alloc] slbw_prepared_l_wave_u
     ob.(2) <- 0.0)
   else (
     let l = lw.l in
-    let phi_e = F.to_float (phase_shift_l012_u l (F.of_float (k *. lw.a_sc))) in
+    let has_ap_tab = Iarray.length lw.ap_tab_x > 0 in
+    let ap_e =
+      if has_ap_tab
+      then F.to_float (eval_iarray_ap_u lw.ap_tab_x lw.ap_tab_y e_ev_u)
+      else 0.0
+    in
+    let a_sc_e = if lw.use_ap_tab_for_sc && ap_e > 0.0 then ap_e else lw.a_sc in
+    let a_ch_e = if has_ap_tab && lw.naps = 1 && ap_e > 0.0 then ap_e else lw.a_ch in
+    let phi_e = F.to_float (phase_shift_l_u l (F.of_float (k *. a_sc_e))) in
     let sin_phi = sin phi_e in
     let sin_sq_phi = sin_phi *. sin_phi in
     let pi_over_k2 = pi /. (k *. k) in
     let sigma_pot = lw.weight_l *. (4.0 *. pi_over_k2) *. sin_sq_phi in
-    let rho_ch = F.of_float (k *. lw.a_ch) in
-    let p_e = penetrability_l012 l rho_ch in
-    let s_e = shift_factor_l012 l rho_ch in
+    let rho_ch = F.of_float (k *. a_ch_e) in
+    let p_e = penetrability_l_u l rho_ch in
+    let s_e = shift_factor_l_u l rho_ch in
     let sin_2phi_u = F.of_float (sin (2.0 *. phi_e)) in
     let two_sin_sq_u = F.of_float (2.0 *. sin_sq_phi) in
     let pi_over_k2_u = F.of_float pi_over_k2 in
@@ -2119,12 +2309,20 @@ let[@zero_alloc] mlbw_prepared_l_wave_u
     ob.(2) <- 0.0)
   else (
     let l = lw.l in
-    let phi_e = F.to_float (phase_shift_l012_u l (F.of_float (k *. lw.a_sc))) in
+    let has_ap_tab = Iarray.length lw.ap_tab_x > 0 in
+    let ap_e =
+      if has_ap_tab
+      then F.to_float (eval_iarray_ap_u lw.ap_tab_x lw.ap_tab_y e_ev_u)
+      else 0.0
+    in
+    let a_sc_e = if lw.use_ap_tab_for_sc && ap_e > 0.0 then ap_e else lw.a_sc in
+    let a_ch_e = if has_ap_tab && lw.naps = 1 && ap_e > 0.0 then ap_e else lw.a_ch in
+    let phi_e = F.to_float (phase_shift_l_u l (F.of_float (k *. a_sc_e))) in
     let pi_over_k2 = pi /. (k *. k) in
     let pi_over_k2_u = F.of_float pi_over_k2 in
-    let rho_ch = F.of_float (k *. lw.a_ch) in
-    let p_e = penetrability_l012 l rho_ch in
-    let s_e = shift_factor_l012 l rho_ch in
+    let rho_ch = F.of_float (k *. a_ch_e) in
+    let p_e = penetrability_l_u l rho_ch in
+    let s_e = shift_factor_l_u l rho_ch in
     let sin_phi = sin phi_e in
     let two_sin_sq = 2.0 *. sin_phi *. sin_phi in
     let sin_2phi = sin (2.0 *. phi_e) in
@@ -2213,9 +2411,17 @@ let[@zero_alloc] rm_prepared_l_wave_u
     true)
   else (
     let l = lw.l in
-    let p_e_u = penetrability_l012 l (F.of_float (k_e *. lw.a_ch)) in
+    let has_ap_tab = Iarray.length lw.ap_tab_x > 0 in
+    let ap_e =
+      if has_ap_tab
+      then F.to_float (eval_iarray_ap_u lw.ap_tab_x lw.ap_tab_y e_ev_u)
+      else 0.0
+    in
+    let a_sc_e = if lw.use_ap_tab_for_sc && ap_e > 0.0 then ap_e else lw.a_sc in
+    let a_ch_e = if has_ap_tab && lw.naps = 1 && ap_e > 0.0 then ap_e else lw.a_ch in
+    let p_e_u = penetrability_l_u l (F.of_float (k_e *. a_ch_e)) in
     let sqrt_pe_u = F.of_float (sqrt (Float.max 0.0 (F.to_float p_e_u))) in
-    let phi_e = F.to_float (phase_shift_l012_u l (F.of_float (k_e *. lw.a_sc))) in
+    let phi_e = F.to_float (phase_shift_l_u l (F.of_float (k_e *. a_sc_e))) in
     let pi_over_k2 = pi /. (k_e *. k_e) in
     let e2phi_re = cos (-2.0 *. phi_e) in
     let e2phi_im = sin (-2.0 *. phi_e) in
@@ -2486,12 +2692,9 @@ let eval_prepared_rml_range_u
             sqrt_pe_arr.(k) <- 1.0;
             phi_arr.(k) <- 0.0)
           else (
-            let p_e =
-              F.to_float (penetrability_l012 ch.l (F.of_float (k_e *. ch.a_ch)))
-            in
+            let p_e = F.to_float (penetrability_l_u ch.l (F.of_float (k_e *. ch.a_ch))) in
             sqrt_pe_arr.(k) <- sqrt (Float.max 0.0 p_e);
-            phi_arr.(k)
-            <- F.to_float (phase_shift_l012_u ch.l (F.of_float (k_e *. ch.a_sc))))
+            phi_arr.(k) <- F.to_float (phase_shift_l_u ch.l (F.of_float (k_e *. ch.a_sc))))
         done;
         let mm = m * m in
         if mm > Array.length scratch.rml_r_re then ensure_rml_mat_scratch scratch mm;
@@ -2605,10 +2808,11 @@ let eval_prepared_rml_range_u
       None))
 ;;
 
-let eval_prepared_into_arr
+let eval_prepared_range_loop
   (scratch : eval_scratch)
   (sec : prepared_section)
   (e_ev_u : float#)
+  ~(half_open_max : float)
   (out : float array)
   ~(offset : int)
   : E.t option
@@ -2627,7 +2831,14 @@ let eval_prepared_into_arr
     let mutable i = 0 in
     while i < n && Option.is_none err_opt do
       let rr = Iarray.get ranges i in
-      if e_ev >= rr.e_lo && e_ev <= rr.e_hi
+      let in_range =
+        if half_open_max > Float.neg_infinity
+        then
+          e_ev >= rr.e_lo
+          && (e_ev < rr.e_hi || (e_ev = rr.e_hi && rr.e_hi >= half_open_max))
+        else e_ev >= rr.e_lo && e_ev <= rr.e_hi
+      in
+      if in_range
       then (
         match rr.formalism with
         | Rml ->
@@ -2676,6 +2887,35 @@ let eval_prepared_into_arr
     err_opt)
 ;;
 
+let eval_prepared_into_arr
+  (scratch : eval_scratch)
+  (sec : prepared_section)
+  (e_ev_u : float#)
+  (out : float array)
+  ~(offset : int)
+  : E.t option
+  =
+  eval_prepared_range_loop
+    scratch
+    sec
+    e_ev_u
+    ~half_open_max:Float.neg_infinity
+    out
+    ~offset
+;;
+
+let eval_prepared_grid_into_arr
+  (scratch : eval_scratch)
+  (sec : prepared_section)
+  (e_ev_u : float#)
+  ~(e_max_grid : float)
+  (out : float array)
+  ~(offset : int)
+  : E.t option
+  =
+  eval_prepared_range_loop scratch sec e_ev_u ~half_open_max:e_max_grid out ~offset
+;;
+
 (* - MF=2/MT=151 tape parser section - *)
 
 let parse_l_wave_list ~(formalism : formalism) (tape : Endf_record.tape) (idx : int)
@@ -2689,7 +2929,7 @@ let parse_l_wave_list ~(formalism : formalism) (tape : Endf_record.tape) (idx : 
     let c2 = head.c2 in
     let l = head.l1 in
     let nrs = head.n2 in
-    if l < 0 || l > 2
+    if l < 0
     then err_unsupported_l l
     else if (not (Float.is_finite awri)) || awri <= 0.0
     then err_truncated "non-positive or non-finite AWRI in MF=2 l-wave LIST"
@@ -2793,7 +3033,7 @@ let parse_l_wave_list ~(formalism : formalism) (tape : Endf_record.tape) (idx : 
             let gf = lr.values.(base + 5) in
             if (not (Float.is_finite er)) || er = 0.0
             then err_non_positive_energy er
-            else if (not (Float.is_finite aj)) || aj < 0.0
+            else if not (Float.is_finite aj)
             then err_invalid_spin aj
             else if (not (Float.is_finite gt)) || gt < 0.0
             then err_negative_width ~idx:i ~width:gt
@@ -2888,6 +3128,7 @@ let parse_rml_range
                   ; naps
                   ; spin
                   ; ap_1e12cm = 0.0
+                  ; ap_tab = None
                   ; l_waves = [||]
                   ; rml = Some rml
                   }
@@ -2898,8 +3139,14 @@ let parse_rml_range
               | Ok (ch_lr, res_idx) ->
                 let aj = ch_lr.head.c1 in
                 let pj = ch_lr.head.c2 in
+                let kbk = ch_lr.head.l1 in
+                let kps = ch_lr.head.l2 in
                 let nch = ch_lr.head.n2 in
-                if nch < 0 || Array.length ch_lr.values < 6 * nch
+                if kbk <> 0 || kps <> 0
+                then
+                  err_truncated
+                    (Printf.sprintf "MF=2 LRF=7 unsupported KBK=%d KPS=%d" kbk kps)
+                else if nch < 0 || Array.length ch_lr.values < 6 * nch
                 then err_truncated "truncated channel LIST in MF=2 LRF=7"
                 else (
                   let channels =
@@ -2916,19 +3163,22 @@ let parse_rml_range
                   match Endf_record.read_list_tape tape res_idx with
                   | Error e -> err_endf e
                   | Ok (rs_lr, next_idx) ->
-                    let nrs = rs_lr.head.n2 in
+                    let nrs = rs_lr.head.l2 in
                     let stride = (nch + 6) / 6 * 6 in
-                    if nrs < 0 || Array.length rs_lr.values < nrs * stride
+                    if nrs < 0 || (nrs > 0 && Array.length rs_lr.values < nrs * stride)
                     then err_truncated "truncated resonance LIST in MF=2 LRF=7"
                     else (
                       let resonances =
-                        Array.init nrs (fun r ->
-                          let b = r * stride in
-                          let er = rs_lr.values.(b) in
-                          let gammas =
-                            Array.init nch (fun c -> rs_lr.values.(b + 1 + c))
-                          in
-                          { er_ev = Units.ev er; gammas })
+                        if nrs = 0
+                        then [||]
+                        else
+                          Array.init nrs (fun r ->
+                            let b = r * stride in
+                            let er = rs_lr.values.(b) in
+                            let gammas =
+                              Array.init nch (fun c -> rs_lr.values.(b + 1 + c))
+                            in
+                            { er_ev = Units.ev er; gammas })
                       in
                       read_sgs
                         (sg_i + 1)
@@ -2945,6 +3195,7 @@ let parse_resolved_range
   (eh : float)
   (lrf : int)
   (naps : int)
+  ~(ap_tab : Endf_tab.tab1 option)
   : (resolved_range * int, E.t) result
   =
   let formalism_res =
@@ -2965,8 +3216,8 @@ let parse_resolved_range
   | Ok formalism ->
     if (not (Float.is_finite el)) || (not (Float.is_finite eh)) || not (el < eh)
     then err_truncated "invalid resolved-resonance range bounds (EL >= EH or non-finite)"
-    else if naps <> 0 && naps <> 1
-    then err_truncated "invalid NAPS flag in MF=2 resolved range (expected 0 or 1)"
+    else if naps <> 0 && naps <> 1 && naps <> 2
+    then err_truncated "invalid NAPS flag in MF=2 resolved range (expected 0, 1, or 2)"
     else (
       match Endf_record.parse_cont_tape tape idx with
       | Error e -> err_endf e
@@ -3002,6 +3253,7 @@ let parse_resolved_range
                   ; naps
                   ; spin
                   ; ap_1e12cm
+                  ; ap_tab
                   ; l_waves
                   ; rml = None
                   }
@@ -3258,21 +3510,44 @@ let parse_tape (tape : Endf_record.tape) : (mf2_section list, E.t) result =
           let lrf = range_head.l2 in
           let nro = range_head.n1 in
           let naps = range_head.n2 in
-          if nro <> 0
-          then err_unsupported_nro nro
-          else if lru = 1
-          then (
-            match parse_resolved_range tape (rng_idx + 1) el eh lrf naps with
-            | Error e -> Error e
-            | Ok (rr, next_idx) ->
-              loop (range_idx + 1) next_idx (rr :: acc_resolved) acc_unresolved)
-          else if lru = 2
-          then (
-            match parse_unresolved_range tape (rng_idx + 1) el eh ~lfw ~lrf with
-            | Error e -> Error e
-            | Ok (ur, next_idx) ->
-              loop (range_idx + 1) next_idx acc_resolved (ur :: acc_unresolved))
-          else err_invalid_lru lru)
+          let ap_tab_res =
+            if nro = 0
+            then Ok (None, rng_idx + 1)
+            else if nro = 1
+            then (
+              match Endf_tab.parse_tab1_tape tape (rng_idx + 1) with
+              | Error e -> Error (E.Endf_tab_error e)
+              | Ok (tab, next_idx) -> Ok (Some tab, next_idx))
+            else err_unsupported_nro nro
+          in
+          (match ap_tab_res with
+           | Error e -> Error e
+           | Ok (ap_tab, body_idx) ->
+             if lru = 0
+             then (
+               match Endf_record.parse_cont_tape tape body_idx with
+               | Error e -> err_endf e
+               | Ok _ -> loop (range_idx + 1) (body_idx + 1) acc_resolved acc_unresolved)
+             else if lru = 1
+             then (
+               match parse_resolved_range tape body_idx el eh lrf naps ~ap_tab with
+               | Error e -> Error e
+               | Ok (rr, next_idx) ->
+                 loop (range_idx + 1) next_idx (rr :: acc_resolved) acc_unresolved)
+             else if lru = 2
+             then (
+               match parse_unresolved_range tape body_idx el eh ~lfw ~lrf with
+               | Error e -> Error e
+               | Ok (ur, next_idx) ->
+                 let ur =
+                   match ap_tab with
+                   | Some tab when ur.ap_1e12cm = 0.0 ->
+                     let v = eval_ap_tab_clamped tab (0.5 *. (el +. eh)) in
+                     if v > 0.0 then { ur with ap_1e12cm = v } else ur
+                   | _ -> ur
+                 in
+                 loop (range_idx + 1) next_idx acc_resolved (ur :: acc_unresolved))
+             else err_invalid_lru lru))
     in
     loop 0 start_idx [] []
   in

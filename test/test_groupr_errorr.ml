@@ -363,7 +363,113 @@ let test_mf35_lb5_lb6_and_nc_lty0 () =
   let b1 = find_blk 1 1 in
   (* Cov(1,1) = Cov(2,2) + Cov(102,102) => grp0: 0.04+0.16=0.20, grp1: 0.01+0.09=0.10 *)
   Alcotest.(check (float 1e-12)) "NC LTY=0 Cov(1,1) grp0" 0.20 b1.matrix.(0);
-  Alcotest.(check (float 1e-12)) "NC LTY=0 Cov(1,1) grp1" 0.10 b1.matrix.(3)
+  Alcotest.(check (float 1e-12)) "NC LTY=0 Cov(1,1) grp1" 0.10 b1.matrix.(3);
+  (* 3. Errorr_native deduplicates symmetric cross blocks (2,102) and (102,2). *)
+  let sym_secs : Mf3x_cov.cov_section list =
+    [ { mf = 33
+      ; mt = 2
+      ; za = 92238
+      ; awr = 237.0
+      ; subsections =
+          [| { mat1 = 0; mt1 = 2; nc = [||]; ni = [| ni_lb5 |] }
+           ; { mat1 = 0; mt1 = 102; nc = [||]; ni = [| ni_lb6_cross |] }
+          |]
+      }
+    ; { mf = 33
+      ; mt = 102
+      ; za = 92238
+      ; awr = 237.0
+      ; subsections =
+          [| { mat1 = 0; mt1 = 2; nc = [||]; ni = [| ni_lb6_cross |] }
+           ; { mat1 = 0; mt1 = 102; nc = [||]; ni = [| ni_lb1_102 |] }
+          |]
+      }
+    ]
+  in
+  let sym_tape =
+    Errorr_native.collapse_to_errorr_tape
+      ~mat:9228
+      ~za:92238
+      ~awr:237.0
+      ~temp_k:300.0
+      ~energy_bounds_ev:bounds
+      sym_secs
+  in
+  Alcotest.(check int) "dedup keeps 3 canonical blocks" 3 (List.length sym_tape.blocks);
+  (* 4. GROUPR classifies explicit MT=107 (n,alpha) into absorption rather than scatter. *)
+  let b10_zai =
+    match Nuclide_id.make ~z:5 ~a:10 ~isomer:0 with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Atome_error.Nuclide_id.to_string e)
+  in
+  let b10_mf3_107 : Mf3_xs.mf3_section =
+    { mt = 107
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table =
+        { Endf_tab.c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+        ; x = [| 1.0; 1.0e7 |]
+        ; y = [| 100.0; 100.0 |]
+        }
+    }
+  in
+  let b10_mf3_2 : Mf3_xs.mf3_section =
+    { mt = 2
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table =
+        { Endf_tab.c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+        ; x = [| 1.0; 1.0e7 |]
+        ; y = [| 2.0; 2.0 |]
+        }
+    }
+  in
+  let b10_xs : Reconr.reconstructed_nuclide =
+    { total =
+        { grid = { energies_ev = [| 1.0; 1.0e7 |]; sigma_b = [| 102.0; 102.0 |] }
+        ; n_intervals_split = 0
+        ; max_rel_error = 0.0
+        }
+    ; elastic = { energies_ev = [| 1.0; 1.0e7 |]; sigma_b = [| 2.0; 2.0 |] }
+    ; capture = { energies_ev = [| 1.0; 1.0e7 |]; sigma_b = [| 0.0; 0.0 |] }
+    ; fission = { energies_ev = [| 1.0; 1.0e7 |]; sigma_b = [| 0.0; 0.0 |] }
+    ; other = { energies_ev = [| 1.0; 1.0e7 |]; sigma_b = [| 100.0; 100.0 |] }
+    }
+  in
+  let b10_ni : Groupr.nuclide_inputs =
+    { zai = b10_zai
+    ; awr = 9.9269
+    ; temps = [| { temp_k = Units.kelvin 300.0; xs = b10_xs; urr_tables = [||] } |]
+    ; nubars = []
+    ; mf4 = []
+    ; mf5 = []
+    ; mf6 = []
+    }
+  in
+  let gcfg : Njoy_pipeline.groupr_config =
+    { energy_bounds_ev = Array.map Units.ev [| 1.0e7; 1.0e3; 1.0 |]
+    ; legendre_order_max = 1
+    ; weight_mode = Njoy_pipeline.Iwt4_analytic Njoy_pipeline.default_iwt4_params
+    ; temps_k = [| Units.kelvin 300.0 |]
+    ; sigma0_b = Array.map Units.barn [| 1.0e10; 10.0 |]
+    }
+  in
+  match Groupr.collapse_nuclide ~mf3:[ b10_mf3_2; b10_mf3_107 ] ~cfg:gcfg b10_ni with
+  | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+  | Ok gn ->
+    (* sigma_inf row 1 = absorption, row 6 = nalpha *)
+    Alcotest.(check (float 1e-6)) "B-10 nalpha grp0" 100.0 gn.sigma_inf.(6 * 2);
+    Alcotest.(check (float 1e-6)) "B-10 absorption grp0" 100.0 gn.sigma_inf.(1 * 2)
 ;;
 
 let suite =

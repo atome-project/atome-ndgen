@@ -39,6 +39,14 @@ val parse_file : string -> (mf3_section list, Atome_error.Endf_tab.t) result
     [Error Out_of_range_query] for non-finite queries. *)
 val eval_section : mf3_section -> float -> (float, Atome_error.Endf_tab.t) result
 
+(** Evaluates [sec] at [e_ev], snapping queries within [tol] relative distance of section
+    endpoints so union-grid deduplication never drops a boundary knot to [0.0]. *)
+val eval_section_snapped
+  :  mf3_section
+  -> tol:float
+  -> float
+  -> (float, Atome_error.Endf_tab.t) result
+
 (** Merges multiple MF=3 sections onto a sorted union energy grid with tolerance clamping
     and endpoint snapping ([rel_tol <= 1e-12]). Out-of-domain queries return 0.0. When
     partial reactions ([MT <> 1]) are present, [MT = 1] is excluded from the summed total

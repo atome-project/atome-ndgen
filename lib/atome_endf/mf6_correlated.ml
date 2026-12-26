@@ -12,6 +12,7 @@ type cont_energy_entry =
   }
 
 type law_data =
+  | Unknown_law0
   | Continuum_law1 of
       { lang : int
       ; lep : int
@@ -21,11 +22,14 @@ type law_data =
       { lang : int
       ; entries : (float * float array) array
       }
+  | Isotropic_two_body_law3
+  | Discrete_recoil_law4
+  | Charged_elastic_law5 of { entries : (float * float array) array }
   | N_body_law6 of
       { apsx : float
       ; npsx : int
       }
-  | Lab_table_law7 of Endf_tab.tab2
+  | Lab_table_law7 of Endf_tab.tab2 array
 
 type product =
   { zap : float
@@ -105,6 +109,44 @@ let parse_law2 (tape : Endf_record.tape) idx =
     loop 0 start_idx [] 0
 ;;
 
+let parse_law5 (tape : Endf_record.tape) idx =
+  match Endf_record.parse_cont_tape tape idx with
+  | Error e -> err_endf e
+  | Ok head ->
+    let nr = head.n1 in
+    let ne = head.n2 in
+    let reg_cards = if nr <= 0 then 0 else (nr + 2) / 3 in
+    let start_idx = idx + 1 + reg_cards in
+    let rec loop k cur_idx acc =
+      if k >= ne
+      then Ok (Charged_elastic_law5 { entries = Array.of_list (List.rev acc) }, cur_idx)
+      else (
+        match Endf_record.read_list_tape tape cur_idx with
+        | Error e -> err_endf e
+        | Ok (lr, next_idx) -> loop (k + 1) next_idx ((lr.head.c2, lr.values) :: acc))
+    in
+    loop 0 start_idx []
+;;
+
+let parse_law7 (tape : Endf_record.tape) idx =
+  match Endf_record.parse_cont_tape tape idx with
+  | Error e -> err_endf e
+  | Ok head ->
+    let nr = head.n1 in
+    let ne = head.n2 in
+    let reg_cards = if nr <= 0 then 0 else (nr + 2) / 3 in
+    let start_idx = idx + 1 + reg_cards in
+    let rec loop k cur_idx acc =
+      if k >= ne
+      then Ok (Lab_table_law7 (Array.of_list (List.rev acc)), cur_idx)
+      else (
+        match Endf_tab.parse_tab2_tape tape cur_idx with
+        | Error e -> err_tab e
+        | Ok (t2, next_i) -> loop (k + 1) next_i (t2 :: acc))
+    in
+    loop 0 start_idx []
+;;
+
 (* - functions section - *)
 
 let parse_tape (tape : Endf_record.tape) : (mf6_section list, E.t) result =
@@ -122,16 +164,17 @@ let parse_tape (tape : Endf_record.tape) : (mf6_section list, E.t) result =
         let law = yield.l2 in
         let parsed =
           match law with
+          | 0 -> Ok (Unknown_law0, law_idx)
           | 1 -> parse_law1 tape law_idx
           | 2 -> parse_law2 tape law_idx
+          | 3 -> Ok (Isotropic_two_body_law3, law_idx)
+          | 4 -> Ok (Discrete_recoil_law4, law_idx)
+          | 5 -> parse_law5 tape law_idx
           | 6 ->
             (match Endf_record.parse_cont_tape tape law_idx with
              | Error e -> err_endf e
              | Ok c -> Ok (N_body_law6 { apsx = c.c1; npsx = c.n2 }, law_idx + 1))
-          | 7 ->
-            (match Endf_tab.parse_tab2_tape tape law_idx with
-             | Error e -> err_tab e
-             | Ok (t2, next_i) -> Ok (Lab_table_law7 t2, next_i))
+          | 7 -> parse_law7 tape law_idx
           | _ -> Error (E.Unsupported_law { mf = 6; law })
         in
         (match parsed with

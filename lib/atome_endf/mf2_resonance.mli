@@ -5,8 +5,9 @@
 
     Supports [SLBW] ([LRF=1]), [MLBW] ([LRF=2]), [Reich-Moore] ([LRF=3]), and R-Matrix
     Limited ([LRF=7], [KRM=3] Reich-Moore approximation), plus structured [LRU=2]
-    unresolved-resonance parsing ([LRF=1] with [LFW=0/1], [LRF=2]) feeding [Purr].
-    [NRO <> 0] returns [Unsupported_nro].
+    unresolved-resonance parsing ([LRF=1] with [LFW=0/1], [LRF=2]) feeding [Purr],
+    scattering-radius-only ranges ([LRU=0]), and energy-dependent scattering radius tables
+    ([NRO=1]). [NRO] values other than [0] or [1] return [Unsupported_nro].
 
     {[
       match Mf2_resonance.parse_string tape_text with
@@ -113,10 +114,12 @@ type resolved_range =
   ; formalism : formalism
   ; naps : int
   (** [0]: default channel radius for [P_l]/[S_l], file [AP] for [phi_l]. [1]: file [AP]
-      for both. *)
+      for both. [2]: constant [AP] for [P_l]/[S_l], [AP(E)] for [phi_l]. *)
   ; spin : float
   ; ap_1e12cm : float
   (** Scattering radius in 10^-12 cm (ENDF-6 AP units). Not femtometers. *)
+  ; ap_tab : Endf_tab.tab1 option
+  (** Optional energy-dependent scattering radius table [AP(E)] when [NRO = 1]. *)
   ; l_waves : l_wave array
   ; rml : rml_data option
   }
@@ -174,14 +177,14 @@ val wave_number : float -> float -> float
     cm. *)
 val rho : float -> float -> float -> float
 
-(** Penetrability [P_l(rho)] for [l = 0, 1, 2]. *)
+(** Penetrability [P_l(rho)] for any orbital angular momentum [l >= 0]. *)
 val penetrability : int -> float -> (float, Atome_error.Mf2_resonance.t) result
 
-(** Shift factor [S_l(rho)] for [l = 0, 1, 2]. *)
+(** Shift factor [S_l(rho)] for any orbital angular momentum [l >= 0]. *)
 val shift_factor : int -> float -> (float, Atome_error.Mf2_resonance.t) result
 
-(** Hard-sphere phase shift [phi_l(rho)] for [l = 0, 1, 2] (continuous [atan2] for
-    [l = 2]). *)
+(** Hard-sphere phase shift [phi_l(rho)] for any orbital angular momentum [l >= 0]
+    (continuous [atan2] recurrence for [l >= 2]). *)
 val phase_shift : int -> float -> (float, Atome_error.Mf2_resonance.t) result
 
 (** Default scattering radius [a = 0.123 * AWRI^(1/3) + 0.08] in 10^-12 cm. *)
@@ -268,9 +271,13 @@ type prepared_rm_group =
 type prepared_l_wave =
   { l : int
   ; awri : float
+  ; naps : int
   ; k_scale : float
   ; a_ch : float
   ; a_sc : float
+  ; ap_tab_x : float iarray
+  ; ap_tab_y : float iarray
+  ; use_ap_tab_for_sc : bool
   ; weight_l : float
   ; sum_g : float
   ; bw_groups : prepared_bw_group iarray
@@ -327,7 +334,7 @@ type prepared_section =
   }
 
 (** Precomputes immutable SoA resonance parameters, penetrabilities, shift constants, and
-    fission amplitudes once up front, validating [awri > 0], [l in 0..2], [|Er| > 0], and
+    fission amplitudes once up front, validating [awri > 0], [l >= 0], [|Er| > 0], and
     [P_l(Er) > 0]. *)
 val prepare_section
   :  mf2_section
@@ -340,6 +347,18 @@ val eval_prepared_into_arr
   :  eval_scratch
   -> prepared_section
   -> float#
+  -> float array
+  -> offset:int
+  -> Atome_error.Mf2_resonance.t option
+
+(** Grid-reconstruction variant of [eval_prepared_into_arr] using half-open resolved
+    ranges [[e_lo, e_hi)] (closed at the global upper bound [e_max_grid]) so adjacent
+    [MF=2]/[MF=3] boundaries are not double-counted. *)
+val eval_prepared_grid_into_arr
+  :  eval_scratch
+  -> prepared_section
+  -> float#
+  -> e_max_grid:float
   -> float array
   -> offset:int
   -> Atome_error.Mf2_resonance.t option

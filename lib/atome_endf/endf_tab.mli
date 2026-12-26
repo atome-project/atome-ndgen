@@ -45,7 +45,8 @@ type tab2 =
 (** Maps an interpolation law to its ENDF-6 integer code ([1..5]). *)
 val int_of_law : interp_law -> int
 
-(** Parses an ENDF-6 interpolation code ([1..5]), returning [None] otherwise. *)
+(** Parses an ENDF-6 interpolation code ([1..5], corresponding-point [11..15], or
+    unit-base [21..25]), returning [None] otherwise. *)
 val law_of_int : int -> interp_law option
 
 (** Parses a TAB1 record from [tape] starting at card [idx]. Returns [(tab1, next_idx)]
@@ -71,9 +72,9 @@ val find_bracket : float array -> float -> int option
 val eval_tab1_fast_u : tab1 -> float# -> #(bool * float#)
 [@@zero_alloc]
 
-(** Evaluates the TAB1 function at [query] using the appropriate INT law. Returns
-    [Error Out_of_range_query] when [query] is outside the table bounds, or
-    [Error Invalid_log_argument] for non-positive arguments to log laws. *)
+(** Evaluates the TAB1 function at [query] using the appropriate INT law, falling back to
+    [Lin_log]/[Lin_lin] for non-positive log-law arguments per ENDF-6 [terp1] rules.
+    Returns [Error Out_of_range_query] when [query] is outside the table bounds. *)
 val eval_tab1 : tab1 -> float -> (float, Atome_error.Endf_tab.t) result
 
 (** Evaluates the TAB2 function at [(z_query, x_query)] by interpolating between child

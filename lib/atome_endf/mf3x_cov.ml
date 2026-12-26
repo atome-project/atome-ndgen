@@ -43,16 +43,13 @@ let parse_ni_list (lr : Endf_record.list_rec) : ni_sub =
   let ne = lr.head.n2 in
   match lb with
   | 0 | 1 | 2 | 3 | 4 | 8 | 9 ->
-    if ne > 0 && nt >= 2 * ne
-    then (
-      let ek = Array.init ne (fun i -> lr.values.(2 * i)) in
-      let f_vals = Array.init ne (fun i -> lr.values.((2 * i) + 1)) in
-      { lb; ls; ek; el = [||]; f_vals })
-    else (
-      let np = nt / 2 in
-      let ek = Array.init np (fun i -> lr.values.(2 * i)) in
-      let f_vals = Array.init np (fun i -> lr.values.((2 * i) + 1)) in
-      { lb; ls; ek; el = [||]; f_vals })
+    let np = if ne > 0 && nt >= 2 * ne then ne else nt / 2 in
+    let lt = if ls > 0 && ls < np && lb <= 4 then ls else 0 in
+    let nk = np - lt in
+    let ek = Array.init nk (fun i -> lr.values.(2 * i)) in
+    let f_vals = Array.init nk (fun i -> lr.values.((2 * i) + 1)) in
+    let el = if lt > 0 then Array.init lt (fun i -> lr.values.(2 * (nk + i))) else [||] in
+    { lb; ls; ek; el; f_vals }
   | 5 | 7 ->
     if ne <= 0 || nt < ne
     then { lb; ls; ek = [||]; el = [||]; f_vals = [||] }
@@ -102,6 +99,15 @@ let parse_tape (tape : Endf_record.tape) : (cov_section list, R.t) result =
           | Error e -> Error e
           | Ok (_lr, next_i) -> read_nc (k - 1) next_i acc))
   in
+  let rec read_ni_raw k cur_idx acc =
+    if k <= 0
+    then Ok (List.rev acc, cur_idx)
+    else (
+      match Endf_record.read_list_tape tape cur_idx with
+      | Error e -> Error e
+      | Ok (lr, next_i) ->
+        read_ni_raw (k - 1) next_i ((lr.head.c1, lr.head.c2, parse_ni_list lr) :: acc))
+  in
   let rec read_ni k cur_idx acc =
     if k <= 0
     then Ok (Array.of_list (List.rev acc), cur_idx)
@@ -144,13 +150,30 @@ let parse_tape (tape : Endf_record.tape) : (cov_section list, R.t) result =
           let awr = head.c2 in
           if mf = 35
           then (
-            (* ENDF-6 §35.2: HEAD(ZA, AWR, 0, 0, NK, 0) followed directly by NK LISTs. *)
+            (* ENDF-6 §35.2: HEAD(ZA, AWR, 0, 0, NK, 0) followed directly by NK LISTs.
+               When multiple incident-energy subsections exist, pick the one straddling 1
+               MeV (or the last subsection if none straddles 1 MeV). *)
             let nk = head.n1 in
-            match read_ni nk (i + 1) [] with
+            match read_ni_raw nk (i + 1) [] with
             | Error e -> Error e
-            | Ok (nis, next_i) ->
+            | Ok (raw_nis, next_i) ->
+              let picked =
+                match raw_nis with
+                | [] -> [||]
+                | [ (_, _, ni) ] -> [| ni |]
+                | _ ->
+                  (match
+                     List.find_opt (fun (e1, e2, _) -> e1 <= 1.0e6 && 1.0e6 <= e2) raw_nis
+                   with
+                   | Some (_, _, ni) -> [| ni |]
+                   | None ->
+                     let _, _, last_ni = List.nth raw_nis (List.length raw_nis - 1) in
+                     [| last_ni |])
+              in
               let subsections =
-                Array.map (fun ni -> { mat1 = 0; mt1 = mt; nc = [||]; ni = [| ni |] }) nis
+                Array.map
+                  (fun ni -> { mat1 = 0; mt1 = mt; nc = [||]; ni = [| ni |] })
+                  picked
               in
               loop next_i ({ mf; mt; za; awr; subsections } :: acc))
           else (

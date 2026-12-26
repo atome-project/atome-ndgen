@@ -69,16 +69,20 @@ val elastic_transfer_csr
   -> mf4_el:Mf4_angle.mf4_section option
   -> ?mf6_sections:Mf6_correlated.mf6_section list
   -> ?sigma_other:Reconr.pointwise_xs
+  -> ?mf3:Mf3_xs.mf3_section list
   -> unit
   -> Gendf.csr_scatter array
 
 (** Collapses one temperature block into [Gendf.gendf_temp_block]. When [thermal_csr] is
     supplied with [allow_upscatter = true], the thermal bound-kernel transfer matrices
     ([P0..P_L], allowing [dst < src] upscatter entries) are stored in [scatter_inf_csr] on
-    the lowest-temperature block. *)
+    the lowest-temperature block. When [mf3] is provided, explicit [MT=4/16/17/103/107]
+    (and [MT=51..91] fallback) are collapsed directly so charged-particle absorption is
+    classified into [absorption] rather than scattering. *)
 val collapse_temp_block
   :  ?allow_upscatter:bool
   -> ?thermal_csr:Gendf.csr_scatter array
+  -> ?mf3:Mf3_xs.mf3_section list
   -> cfg:Njoy_pipeline.groupr_config
   -> nuclide_inputs
   -> temp_inputs
@@ -90,6 +94,7 @@ val collapse_nuclide
   :  ?log:Atome_log.t
   -> ?allow_upscatter:bool
   -> ?thermal_csr:Gendf.csr_scatter array
+  -> ?mf3:Mf3_xs.mf3_section list
   -> cfg:Njoy_pipeline.groupr_config
   -> nuclide_inputs
   -> (Gendf.gendf_nuclide, Atome_error.Groupr.t) result

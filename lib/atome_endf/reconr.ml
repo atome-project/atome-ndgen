@@ -420,6 +420,11 @@ let collect_seed_knots
        let e_hi = Units.to_float rr.e_hi_ev in
        push e_lo;
        push e_hi;
+       if e_lo > 0.0 then push (e_lo *. (1.0 -. 1e-9));
+       if e_hi > e_lo
+       then (
+         let e_hi_left = e_hi *. (1.0 -. 1e-9) in
+         if e_hi_left > e_lo then push e_hi_left);
        for li = 0 to Array.length rr.l_waves - 1 do
          let lw = rr.l_waves.(li) in
          for bi = 0 to Array.length lw.resonances_bw - 1 do
@@ -475,7 +480,10 @@ let collect_seed_knots
   List.iter
     (fun (s : Mf3_xs.mf3_section) ->
       let xs = s.table.Endf_tab.x in
+      let ys = s.table.Endf_tab.y in
       for i = 0 to Array.length xs - 1 do
+        if i > 0 && xs.(i) = xs.(i - 1) && ys.(i) <> ys.(i - 1) && xs.(i) > 0.0
+        then push (xs.(i) *. (1.0 -. 1e-9));
         push xs.(i)
       done)
     mf3_active;
@@ -527,10 +535,17 @@ let reconstruct_chunk
   ~(include_last : bool)
   : (recon_chunk_out, E.t) result
   =
+  let e_max_grid = Iarray.get init_knots (Iarray.length init_knots - 1) in
   let tol_snap = 1e-12 in
   let mf2_scratch = Mf2_resonance.make_eval_scratch () in
   let n_mf3 = Array.length mf3_arr in
   let ch = Array.make 5 0.0 in
+  let chan_of_mt = function
+    | 2 -> 1
+    | 102 -> 2
+    | 18 | 19 | 20 | 21 | 38 -> 3
+    | _ -> 4
+  in
   let add_mf3_snapped (s : Mf3_xs.mf3_section) (e_ev_u : float#) : E.t option =
     let e_ev = F.to_float e_ev_u in
     let x = s.table.Endf_tab.x in
@@ -551,25 +566,13 @@ let reconstruct_chunk
       if ok_fast
       then (
         let v = F.to_float v_fast in
-        let ci =
-          match s.mt with
-          | 2 -> 1
-          | 102 -> 2
-          | 18 -> 3
-          | _ -> 4
-        in
+        let ci = chan_of_mt s.mt in
         ch.(ci) <- ch.(ci) +. v;
         None)
       else (
         match Mf3_xs.eval_section s e with
         | Ok v ->
-          let ci =
-            match s.mt with
-            | 2 -> 1
-            | 102 -> 2
-            | 18 -> 3
-            | _ -> 4
-          in
+          let ci = chan_of_mt s.mt in
           ch.(ci) <- ch.(ci) +. v;
           None
         | Error tab_err -> Some (E.Endf_tab_error tab_err)))
@@ -584,7 +587,13 @@ let reconstruct_chunk
         None
       | Some sec ->
         (match
-           Mf2_resonance.eval_prepared_into_arr mf2_scratch sec e_ev_u ch ~offset:1
+           Mf2_resonance.eval_prepared_grid_into_arr
+             mf2_scratch
+             sec
+             e_ev_u
+             ~e_max_grid
+             ch
+             ~offset:1
          with
          | Some m_err -> Some (E.Mf2_error m_err)
          | None -> None)
@@ -601,17 +610,21 @@ let reconstruct_chunk
       done;
       if Option.is_some err_opt
       then err_opt
-      else (
-        let el = ch.(1)
-        and cp = ch.(2)
-        and fs = ch.(3)
-        and ot = ch.(4) in
+      else if Float.is_finite ch.(1)
+              && Float.is_finite ch.(2)
+              && Float.is_finite ch.(3)
+              && Float.is_finite ch.(4)
+      then (
+        let el = Float.max 0.0 ch.(1)
+        and cp = Float.max 0.0 ch.(2)
+        and fs = Float.max 0.0 ch.(3)
+        and ot = Float.max 0.0 ch.(4) in
+        ch.(1) <- el;
+        ch.(2) <- cp;
+        ch.(3) <- fs;
+        ch.(4) <- ot;
         let tot = el +. cp +. fs +. ot in
         if Float.is_finite tot
-           && Float.is_finite el
-           && Float.is_finite cp
-           && Float.is_finite fs
-           && Float.is_finite ot
         then (
           ch.(0) <- tot;
           None)
@@ -622,6 +635,13 @@ let reconstruct_chunk
                ; err = F.of_float Float.infinity
                ; tolerance = F.of_float err
                }))
+      else
+        Some
+          (E.Linearization_failed
+             { energy_ev = e_ev_u
+             ; err = F.of_float Float.infinity
+             ; tolerance = F.of_float err
+             })
   in
   let n_local = k_hi - k_lo + 1 in
   let init_tot = Array.make n_local 0.0 in
@@ -731,7 +751,9 @@ let reconstruct_chunk
       =
       let mid = F.mul #0.5 (F.add e0 e1) in
       let midf = F.to_float mid in
-      if midf <= F.to_float e0 || midf >= F.to_float e1
+      let e0f = F.to_float e0 in
+      let e1f = F.to_float e1 in
+      if midf <= e0f || midf >= e1f || e1f -. e0f <= 2e-9 *. Float.max 1.0 (abs_float e1f)
       then (
         push e0 t0 el0 c0 f0 o0;
         None)
@@ -924,12 +946,39 @@ let reconstruct_resolved_par
   else if (not (Float.is_finite err_floor)) || err_floor < 0.0
   then err_linearization_failed ~energy_ev:0.0 ~err ~tolerance:err_floor
   else (
-    let has_partials = List.exists (fun (s : Mf3_xs.mf3_section) -> s.mt <> 1) mf3 in
-    let mf3_active =
-      if has_partials
-      then List.filter (fun (s : Mf3_xs.mf3_section) -> s.mt <> 1) mf3
-      else mf3
+    let filter_non_redundant_mf3 (secs : Mf3_xs.mf3_section list) =
+      let has mt = List.exists (fun (s : Mf3_xs.mf3_section) -> s.mt = mt) secs in
+      if not (List.exists (fun (s : Mf3_xs.mf3_section) -> s.mt <> 1) secs)
+      then secs
+      else (
+        let has4 = has 4 in
+        let has16 = has 16 in
+        let has18 = has 18 in
+        let has103 = has 103 in
+        let has104 = has 104 in
+        let has105 = has 105 in
+        let has106 = has 106 in
+        let has107 = has 107 in
+        List.filter
+          (fun (s : Mf3_xs.mf3_section) ->
+            let mt = s.mt in
+            not
+              (mt = 1
+               || mt = 3
+               || mt = 27
+               || mt = 101
+               || (mt >= 200 && mt < 600)
+               || (has4 && mt >= 51 && mt <= 91)
+               || (has18 && (mt = 19 || mt = 20 || mt = 21 || mt = 38))
+               || (has103 && mt >= 600 && mt <= 649)
+               || (has104 && mt >= 650 && mt <= 699)
+               || (has105 && mt >= 700 && mt <= 749)
+               || (has106 && mt >= 750 && mt <= 799)
+               || (has107 && mt >= 800 && mt <= 849)
+               || (has16 && mt >= 875 && mt <= 891)))
+          secs)
     in
+    let mf3_active = filter_non_redundant_mf3 mf3 in
     let init_knots_arr = collect_seed_knots ~mf2 ~mf3_active in
     let n_init = Array.length init_knots_arr in
     if n_init < 2 || not (init_knots_arr.(n_init - 1) > init_knots_arr.(0))
