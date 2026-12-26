@@ -62,6 +62,42 @@ let eval_tab1_or_clamp (t : Endf_tab.tab1) x =
     | Error _ -> 0.0)
 ;;
 
+let find_group (bounds_ev : float array) (e : float) : int option =
+  let g = Array.length bounds_ev - 1 in
+  if g <= 0 || e > bounds_ev.(0) || e < bounds_ev.(g)
+  then None
+  else if e = bounds_ev.(g)
+  then Some (g - 1)
+  else (
+    let mutable lo = 0 in
+    let mutable hi = g in
+    while hi - lo > 1 do
+      let mid = (lo + hi) lsr 1 in
+      if bounds_ev.(mid) >= e then lo <- mid else hi <- mid
+    done;
+    Some lo)
+;;
+
+let gl2_a = 0.5 *. (1.0 -. 0.57735026918962576)
+let gl2_b = 0.5 *. (1.0 +. 0.57735026918962576)
+
+let law_for_z_bracket (regions : Endf_tab.interp_region array) (lo : int)
+  : Endf_tab.interp_law
+  =
+  let right_knot_1based = lo + 2 in
+  let n_reg = Array.length regions in
+  let mutable r = 0 in
+  let mutable law = Endf_tab.Lin_lin in
+  while r < n_reg do
+    if regions.(r).nbt >= right_knot_1based
+    then (
+      law <- regions.(r).law;
+      r <- n_reg)
+    else r <- r + 1
+  done;
+  law
+;;
+
 let eval_tab2_clamped (tab2 : Endf_tab.tab2) ~e_in ~e_out =
   let eval_child_zero_outside (t : Endf_tab.tab1) x =
     let nx = Array.length t.x in
@@ -85,27 +121,160 @@ let eval_tab2_clamped (tab2 : Endf_tab.tab2) ~e_in ~e_out =
     | Some lo ->
       let z0 = tab2.z.(lo) in
       let z1 = tab2.z.(lo + 1) in
-      let y0 = eval_child_zero_outside tab2.tables.(lo) e_out in
-      let y1 = eval_child_zero_outside tab2.tables.(lo + 1) e_out in
-      let right_knot_1based = lo + 2 in
-      let n_reg = Array.length tab2.regions in
-      let mutable r = 0 in
-      let mutable law = Endf_tab.Lin_lin in
-      while r < n_reg do
-        if tab2.regions.(r).nbt >= right_knot_1based
-        then (
-          law <- tab2.regions.(r).law;
-          r <- n_reg)
-        else r <- r + 1
-      done;
-      let res =
-        match law with
-        | Endf_tab.Histogram -> y0
-        | Endf_tab.Lin_log when e_in > 0.0 && z0 > 0.0 && z1 > z0 ->
-          y0 +. ((y1 -. y0) *. (log (e_in /. z0) /. log (z1 /. z0)))
-        | _ -> if z1 > z0 then y0 +. ((y1 -. y0) *. ((e_in -. z0) /. (z1 -. z0))) else y0
+      let t0 = tab2.tables.(lo) in
+      let t1 = tab2.tables.(lo + 1) in
+      let law = law_for_z_bracket tab2.regions lo in
+      (match law with
+       | Endf_tab.Histogram -> eval_child_zero_outside t0 e_out
+       | _ ->
+         let raw_frac =
+           match law with
+           | (Endf_tab.Lin_log | Endf_tab.Log_log) when e_in > 0.0 && z0 > 0.0 && z1 > z0
+             -> log (e_in /. z0) /. log (z1 /. z0)
+           | _ -> if z1 > z0 then (e_in -. z0) /. (z1 -. z0) else 0.0
+         in
+         let frac = Float.max 0.0 (Float.min 1.0 raw_frac) in
+         let n0 = Array.length t0.x in
+         let n1 = Array.length t1.x in
+         if n0 = 0 || n1 = 0
+         then 0.0
+         else (
+           let a0 = t0.x.(0) in
+           let b0 = t0.x.(n0 - 1) in
+           let d0 = b0 -. a0 in
+           let a1 = t1.x.(0) in
+           let b1 = t1.x.(n1 - 1) in
+           let d1 = b1 -. a1 in
+           if d0 > 0.0 && d1 > 0.0
+           then (
+             (* ENDF-6 §5.2.1 unit-base interpolation *)
+             let a_e = a0 +. (frac *. (a1 -. a0)) in
+             let b_e = b0 +. (frac *. (b1 -. b0)) in
+             let d_e = b_e -. a_e in
+             if e_out < a_e || e_out > b_e || d_e <= 0.0
+             then 0.0
+             else (
+               let u = (e_out -. a_e) /. d_e in
+               let e0 = a0 +. (u *. d0) in
+               let e1 = a1 +. (u *. d1) in
+               let g0 = d0 *. eval_child_zero_outside t0 e0 in
+               let g1 = d1 *. eval_child_zero_outside t1 e1 in
+               let g_u =
+                 match law with
+                 | (Endf_tab.Log_lin | Endf_tab.Log_log) when g0 > 0.0 && g1 > 0.0 ->
+                   g0 *. exp (frac *. log (g1 /. g0))
+                 | _ -> g0 +. (frac *. (g1 -. g0))
+               in
+               Float.max 0.0 (g_u /. d_e)))
+           else (
+             let y0 = eval_child_zero_outside t0 e_out in
+             let y1 = eval_child_zero_outside t1 e_out in
+             let res =
+               match law with
+               | (Endf_tab.Log_lin | Endf_tab.Log_log) when y0 > 0.0 && y1 > 0.0 ->
+                 y0 *. exp (frac *. log (y1 /. y0))
+               | _ -> y0 +. (frac *. (y1 -. y0))
+             in
+             Float.max 0.0 res))))
+;;
+
+let accum_tab1_mapped
+  ~(out : float array)
+  ~(bounds_ev : float array)
+  ~(weight : float)
+  ~(a_dst : float)
+  ~(b_dst : float)
+  (t : Endf_tab.tab1)
+  =
+  let g = Array.length bounds_ev - 1 in
+  let n = Array.length t.x in
+  if n = 0 || g <= 0 || weight <= 0.0
+  then ()
+  else (
+    let a0 = t.x.(0) in
+    let b0 = t.x.(n - 1) in
+    let d0 = b0 -. a0 in
+    let d_dst = b_dst -. a_dst in
+    if n = 1 || d0 <= 0.0 || d_dst <= 0.0
+    then (
+      match find_group bounds_ev (0.5 *. (a_dst +. b_dst)) with
+      | Some dst -> out.(dst) <- out.(dst) +. weight
+      | None -> ())
+    else (
+      let scale_e = d_dst /. d0 in
+      let scale_y = d0 /. d_dst in
+      let tmp = Array.make g 0.0 in
+      let mutable sum_t = 0.0 in
+      let mutable b_cur = g - 1 in
+      let eval_raw x =
+        match Endf_tab.eval_tab1 t x with
+        | Ok v -> Float.max 0.0 v
+        | Error _ -> 0.0
       in
-      Float.max 0.0 res)
+      for j = 0 to n - 2 do
+        let x0 = t.x.(j) in
+        let x1 = t.x.(j + 1) in
+        if x1 > x0
+        then (
+          let y0 = Float.max 0.0 t.y.(j) in
+          let y1 = Float.max 0.0 t.y.(j + 1) in
+          let e0 = a_dst +. ((x0 -. a0) *. scale_e) in
+          let e1 = a_dst +. ((x1 -. a0) *. scale_e) in
+          let sa_start = Float.max e0 bounds_ev.(g) in
+          let sb_end = Float.min e1 bounds_ev.(0) in
+          if sb_end > sa_start
+          then (
+            let law = law_for_z_bracket t.regions j in
+            let inv_de = 1.0 /. (e1 -. e0) in
+            while b_cur > 0 && bounds_ev.(b_cur) <= sa_start do
+              b_cur <- b_cur - 1
+            done;
+            let mutable sa = sa_start in
+            let mutable bi = b_cur in
+            while sa < sb_end do
+              let sb =
+                if bi >= 0 && bi < g && bounds_ev.(bi) > sa && bounds_ev.(bi) < sb_end
+                then bounds_ev.(bi)
+                else sb_end
+              in
+              if sb > sa
+              then (
+                let em = 0.5 *. (sa +. sb) in
+                match find_group bounds_ev em with
+                | None -> ()
+                | Some dst ->
+                  let d_seg = sb -. sa in
+                  let v =
+                    match law with
+                    | Endf_tab.Histogram -> y0 *. scale_y *. d_seg
+                    | Endf_tab.Lin_lin ->
+                      let ta = (sa -. e0) *. inv_de in
+                      let tb = (sb -. e0) *. inv_de in
+                      let ya = y0 +. (ta *. (y1 -. y0)) in
+                      let yb = y0 +. (tb *. (y1 -. y0)) in
+                      0.5 *. (ya +. yb) *. scale_y *. d_seg
+                    | Endf_tab.Lin_log | Endf_tab.Log_lin | Endf_tab.Log_log ->
+                      let u0 = a0 +. ((sa -. a_dst) /. scale_e) in
+                      let u1 = a0 +. ((sb -. a_dst) /. scale_e) in
+                      let du = u1 -. u0 in
+                      let ua = u0 +. (gl2_a *. du) in
+                      let ub = u0 +. (gl2_b *. du) in
+                      0.5 *. du *. (eval_raw ua +. eval_raw ub)
+                  in
+                  if v > 0.0
+                  then (
+                    tmp.(dst) <- tmp.(dst) +. v;
+                    sum_t <- sum_t +. v));
+              sa <- sb;
+              if bi >= 0 && bi < g && bounds_ev.(bi) <= sb then bi <- bi - 1
+            done))
+      done;
+      if sum_t > 0.0
+      then (
+        let scale = weight /. sum_t in
+        for dst = 0 to g - 1 do
+          out.(dst) <- out.(dst) +. (tmp.(dst) *. scale)
+        done)))
 ;;
 
 let erfc_pos (x : float) : float =
@@ -325,27 +494,136 @@ let group_spectrum (sec : mf5_section) ~(e_in_ev : float) (bounds_ev : float arr
   then [||]
   else (
     let out = Array.make g 0.0 in
+    let accum_quad (sub : subsection) =
+      let w = eval_tab1_or_clamp sub.p_e e_in_ev in
+      if w > 0.0
+      then
+        for grp = 0 to g - 1 do
+          let e_hi = bounds_ev.(grp) in
+          let e_lo = bounds_ev.(grp + 1) in
+          let de = e_hi -. e_lo in
+          if de > 0.0
+          then (
+            let nq =
+              if e_lo > 0.0 && e_hi /. e_lo > 2.0
+              then min 32 (max 16 (int_of_float (ceil (8.0 *. log (e_hi /. e_lo)))))
+              else 16
+            in
+            let inv_nq = 1.0 /. float_of_int nq in
+            let mutable acc = 0.0 in
+            for q = 0 to nq - 1 do
+              let e = e_lo +. ((float_of_int q +. 0.5) *. inv_nq *. de) in
+              acc <- acc +. eval_law sub.law ~e_in:e_in_ev ~e_out:e
+            done;
+            out.(grp) <- out.(grp) +. (w *. acc *. inv_nq *. de))
+        done
+    in
+    for i = 0 to Array.length sec.subsections - 1 do
+      let sub = sec.subsections.(i) in
+      let w = eval_tab1_or_clamp sub.p_e e_in_ev in
+      if w > 0.0
+      then (
+        match sub.law with
+        | Tabulated_lf1 tab2 ->
+          let nz = Array.length tab2.z in
+          if nz = 0
+          then ()
+          else if nz = 1 || e_in_ev <= tab2.z.(0)
+          then (
+            let t0 = tab2.tables.(0) in
+            let n0 = Array.length t0.x in
+            if n0 > 0
+            then
+              accum_tab1_mapped
+                ~out
+                ~bounds_ev
+                ~weight:w
+                ~a_dst:t0.x.(0)
+                ~b_dst:t0.x.(n0 - 1)
+                t0)
+          else if e_in_ev >= tab2.z.(nz - 1)
+          then (
+            let t1 = tab2.tables.(nz - 1) in
+            let n1 = Array.length t1.x in
+            if n1 > 0
+            then
+              accum_tab1_mapped
+                ~out
+                ~bounds_ev
+                ~weight:w
+                ~a_dst:t1.x.(0)
+                ~b_dst:t1.x.(n1 - 1)
+                t1)
+          else (
+            match Endf_tab.find_bracket tab2.z e_in_ev with
+            | None -> ()
+            | Some lo ->
+              let law = law_for_z_bracket tab2.regions lo in
+              (match law with
+               | Endf_tab.Histogram ->
+                 let t0 = tab2.tables.(lo) in
+                 let n0 = Array.length t0.x in
+                 if n0 > 0
+                 then
+                   accum_tab1_mapped
+                     ~out
+                     ~bounds_ev
+                     ~weight:w
+                     ~a_dst:t0.x.(0)
+                     ~b_dst:t0.x.(n0 - 1)
+                     t0
+               | Endf_tab.Log_lin | Endf_tab.Log_log -> accum_quad sub
+               | Endf_tab.Lin_lin | Endf_tab.Lin_log ->
+                 let z0 = tab2.z.(lo) in
+                 let z1 = tab2.z.(lo + 1) in
+                 let raw_frac =
+                   match law with
+                   | Endf_tab.Lin_log when e_in_ev > 0.0 && z0 > 0.0 && z1 > z0 ->
+                     log (e_in_ev /. z0) /. log (z1 /. z0)
+                   | _ -> if z1 > z0 then (e_in_ev -. z0) /. (z1 -. z0) else 0.0
+                 in
+                 let frac = Float.max 0.0 (Float.min 1.0 raw_frac) in
+                 let t0 = tab2.tables.(lo) in
+                 let t1 = tab2.tables.(lo + 1) in
+                 let n0 = Array.length t0.x in
+                 let n1 = Array.length t1.x in
+                 if n0 > 0 && n1 > 0
+                 then (
+                   let a0 = t0.x.(0) in
+                   let b0 = t0.x.(n0 - 1) in
+                   let d0 = b0 -. a0 in
+                   let a1 = t1.x.(0) in
+                   let b1 = t1.x.(n1 - 1) in
+                   let d1 = b1 -. a1 in
+                   if d0 > 0.0 && d1 > 0.0
+                   then (
+                     let a_e = a0 +. (frac *. (a1 -. a0)) in
+                     let b_e = b0 +. (frac *. (b1 -. b0)) in
+                     accum_tab1_mapped
+                       ~out
+                       ~bounds_ev
+                       ~weight:(w *. (1.0 -. frac))
+                       ~a_dst:a_e
+                       ~b_dst:b_e
+                       t0;
+                     accum_tab1_mapped
+                       ~out
+                       ~bounds_ev
+                       ~weight:(w *. frac)
+                       ~a_dst:a_e
+                       ~b_dst:b_e
+                       t1)
+                   else if d0 <= 0.0 && d1 > 0.0
+                   then (
+                     let a_e = a0 +. (frac *. (a1 -. a0)) in
+                     let b_e = b0 +. (frac *. (b1 -. b0)) in
+                     accum_tab1_mapped ~out ~bounds_ev ~weight:w ~a_dst:a_e ~b_dst:b_e t1)
+                   else accum_quad sub)))
+        | _ -> accum_quad sub)
+    done;
     let mutable sum = 0.0 in
     for grp = 0 to g - 1 do
-      let e_hi = bounds_ev.(grp) in
-      let e_lo = bounds_ev.(grp + 1) in
-      let de = e_hi -. e_lo in
-      if de > 0.0
-      then (
-        let nq =
-          if e_lo > 0.0 && e_hi /. e_lo > 2.0
-          then min 32 (max 16 (int_of_float (ceil (8.0 *. log (e_hi /. e_lo)))))
-          else 16
-        in
-        let inv_nq = 1.0 /. float_of_int nq in
-        let mutable acc = 0.0 in
-        for q = 0 to nq - 1 do
-          let e = e_lo +. ((float_of_int q +. 0.5) *. inv_nq *. de) in
-          acc <- acc +. eval_spectrum sec ~e_in_ev ~e_out_ev:e
-        done;
-        let v = acc *. inv_nq *. de in
-        out.(grp) <- v;
-        sum <- sum +. v)
+      sum <- sum +. out.(grp)
     done;
     if sum > 0.0
     then

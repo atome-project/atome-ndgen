@@ -421,7 +421,12 @@ let transfer_moments
        in
        let n_l = Array.length out in
        let tmp = Array.make (n_l * g) 0.0 in
-       let accum_entry (en : cont_energy_entry) ~weight =
+       let accum_entry
+         ~e_query
+         ~(ub_map : (float * float) option)
+         (en : cont_energy_entry)
+         ~weight
+         =
          if weight > 0.0
          then (
            Array.fill tmp 0 (n_l * g) 0.0;
@@ -466,7 +471,7 @@ let transfer_moments
              if Array.length bc >= 3 && bc.(2) > 0.0
              then bc.(2)
              else if a_f > 0.0
-             then kalbach_slope_a ~e_in_ev:en.e_in_ev ~e_out_ev:e_out ~z:z_f ~a:a_f
+             then kalbach_slope_a ~e_in_ev:e_query ~e_out_ev:e_out ~z:z_f ~a:a_f
              else 0.0
            in
            let is_cm_km = lang = 2 && (not sec.frame_lab) && awr > 0.0 in
@@ -484,7 +489,7 @@ let transfer_moments
                  let r = km_r_of bc in
                  let a_km = km_a_of ~e_out bc in
                  if is_cm_km
-                 then sum0 <- sum0 +. add_point_cm ~e_in_ev:en.e_in_ev ~e_out ~w ~r ~a_km
+                 then sum0 <- sum0 +. add_point_cm ~e_in_ev:e_query ~e_out ~w ~r ~a_km
                  else (
                    match find_group bounds_ev e_out with
                    | None -> ()
@@ -524,7 +529,7 @@ let transfer_moments
                  let r = km_r_of bc in
                  let a_km = km_a_of ~e_out bc in
                  if is_cm_km
-                 then sum0 <- sum0 +. add_point_cm ~e_in_ev:en.e_in_ev ~e_out ~w ~r ~a_km
+                 then sum0 <- sum0 +. add_point_cm ~e_in_ev:e_query ~e_out ~w ~r ~a_km
                  else (
                    match find_group bounds_ev e_out with
                    | None -> ()
@@ -550,10 +555,19 @@ let transfer_moments
                      done))
            else if n_cont >= 2
            then (
+             let a_src = en.e_out_ev.(nd_start) in
+             let b_src = en.e_out_ev.(nep - 1) in
+             let d_src = b_src -. a_src in
+             let a_dst, scale_e, scale_f =
+               match ub_map with
+               | Some (ad, bd) when d_src > 0.0 && bd > ad ->
+                 ad, (bd -. ad) /. d_src, d_src /. (bd -. ad)
+               | _ -> a_src, 1.0, 1.0
+             in
              let mutable b_cur = g - 1 in
              for j = nd_start to nep - 2 do
-               let e0 = en.e_out_ev.(j) in
-               let e1 = en.e_out_ev.(j + 1) in
+               let e0 = a_dst +. ((en.e_out_ev.(j) -. a_src) *. scale_e) in
+               let e1 = a_dst +. ((en.e_out_ev.(j + 1) -. a_src) *. scale_e) in
                if e1 > e0
                then (
                  let bc0 = en.b_coeffs.(j) in
@@ -563,126 +577,137 @@ let transfer_moments
                  let f0_0 = if len0 > 0 then Float.max 0.0 bc0.(0) else 0.0 in
                  let f0_1 = if len1 > 0 then Float.max 0.0 bc1.(0) else 0.0 in
                  let inv_de = 1.0 /. (e1 -. e0) in
-                 while b_cur > 0 && bounds_ev.(b_cur) <= e0 do
-                   b_cur <- b_cur - 1
-                 done;
-                 let mutable sa = e0 in
-                 let mutable bi = b_cur in
-                 while sa < e1 do
-                   let sb =
-                     if bi >= 0 && bi < g && bounds_ev.(bi) > sa && bounds_ev.(bi) < e1
-                     then bounds_ev.(bi)
-                     else e1
-                   in
-                   if sb > sa
-                   then
-                     if is_cm_km
-                     then (
-                       let step = 0.25 *. Float.max 1.0e4 sa in
-                       let span = sb -. sa in
-                       let n_sub =
-                         if span > step
-                         then min 4 (max 1 (int_of_float (ceil (span /. step))))
-                         else 1
-                       in
-                       let h_sub = span /. float_of_int n_sub in
-                       let r0 = km_r_of bc0 in
-                       let r1 = km_r_of bc1 in
-                       let has_a0 = len0 >= 3 && bc0.(2) > 0.0 in
-                       let has_a1 = len1 >= 3 && bc1.(2) > 0.0 in
-                       for s_i = 0 to n_sub - 1 do
-                         let u0 = sa +. (float_of_int s_i *. h_sub) in
-                         let u1 = if s_i = n_sub - 1 then sb else u0 +. h_sub in
-                         let du = u1 -. u0 in
-                         if du > 0.0
-                         then (
-                           let wq = 0.5 *. du in
-                           for q = 0 to 1 do
-                             let e_q = u0 +. ((if q = 0 then gl2_a else gl2_b) *. du) in
-                             let t = if is_hist then 0.0 else (e_q -. e0) *. inv_de in
-                             let f_q = f0_0 +. (t *. (f0_1 -. f0_0)) in
-                             let w_q = wq *. f_q in
-                             if w_q > 0.0
+                 let sa_start = Float.max e0 bounds_ev.(g) in
+                 let sb_end = Float.min e1 bounds_ev.(0) in
+                 if sb_end > sa_start
+                 then (
+                   while b_cur > 0 && bounds_ev.(b_cur) <= sa_start do
+                     b_cur <- b_cur - 1
+                   done;
+                   let mutable sa = sa_start in
+                   let mutable bi = b_cur in
+                   while sa < sb_end do
+                     let sb =
+                       if bi >= 0
+                          && bi < g
+                          && bounds_ev.(bi) > sa
+                          && bounds_ev.(bi) < sb_end
+                       then bounds_ev.(bi)
+                       else sb_end
+                     in
+                     if sb > sa
+                     then
+                       if is_cm_km
+                       then (
+                         let step = 0.25 *. Float.max 1.0e4 sa in
+                         let span = sb -. sa in
+                         let n_sub =
+                           if span > step
+                           then min 4 (max 1 (int_of_float (ceil (span /. step))))
+                           else 1
+                         in
+                         let h_sub = span /. float_of_int n_sub in
+                         let r0 = km_r_of bc0 in
+                         let r1 = km_r_of bc1 in
+                         let has_a0 = len0 >= 3 && bc0.(2) > 0.0 in
+                         let has_a1 = len1 >= 3 && bc1.(2) > 0.0 in
+                         for s_i = 0 to n_sub - 1 do
+                           let u0 = sa +. (float_of_int s_i *. h_sub) in
+                           let u1 = if s_i = n_sub - 1 then sb else u0 +. h_sub in
+                           let du = u1 -. u0 in
+                           if du > 0.0
+                           then (
+                             let wq = 0.5 *. du in
+                             for q = 0 to 1 do
+                               let e_q = u0 +. ((if q = 0 then gl2_a else gl2_b) *. du) in
+                               let t = if is_hist then 0.0 else (e_q -. e0) *. inv_de in
+                               let f_q = f0_0 +. (t *. (f0_1 -. f0_0)) in
+                               let w_q = wq *. f_q *. scale_f in
+                               if w_q > 0.0
+                               then (
+                                 let r_q = r0 +. (t *. (r1 -. r0)) in
+                                 let a_q =
+                                   if has_a0 && has_a1
+                                   then bc0.(2) +. (t *. (bc1.(2) -. bc0.(2)))
+                                   else if has_a0 && is_hist
+                                   then bc0.(2)
+                                   else if a_f > 0.0
+                                   then
+                                     kalbach_slope_a
+                                       ~e_in_ev:e_query
+                                       ~e_out_ev:e_q
+                                       ~z:z_f
+                                       ~a:a_f
+                                   else 0.0
+                                 in
+                                 sum0
+                                 <- sum0
+                                    +. add_point_cm
+                                         ~e_in_ev:e_query
+                                         ~e_out:e_q
+                                         ~w:w_q
+                                         ~r:r_q
+                                         ~a_km:a_q)
+                             done)
+                         done)
+                       else (
+                         let em = 0.5 *. (sa +. sb) in
+                         match find_group bounds_ev em with
+                         | None -> ()
+                         | Some dst ->
+                           let ta = if is_hist then 0.0 else (sa -. e0) *. inv_de in
+                           let tb = if is_hist then 0.0 else (sb -. e0) *. inv_de in
+                           let fa = f0_0 +. (ta *. (f0_1 -. f0_0)) in
+                           let fb = f0_0 +. (tb *. (f0_1 -. f0_0)) in
+                           let d_seg = sb -. sa in
+                           let w_seg = 0.5 *. (fa +. fb) *. scale_f *. d_seg in
+                           if w_seg > 0.0
+                           then (
+                             tmp.(dst) <- tmp.(dst) +. w_seg;
+                             sum0 <- sum0 +. w_seg;
+                             if lang = 2 && max_l >= 1
                              then (
-                               let r_q = r0 +. (t *. (r1 -. r0)) in
-                               let a_q =
-                                 if has_a0 && has_a1
-                                 then bc0.(2) +. (t *. (bc1.(2) -. bc0.(2)))
-                                 else if has_a0 && is_hist
+                               let tm = if is_hist then 0.0 else (em -. e0) *. inv_de in
+                               let r0 = km_r_of bc0 in
+                               let r1 = km_r_of bc1 in
+                               let r_m = r0 +. (tm *. (r1 -. r0)) in
+                               let a_m =
+                                 if len0 >= 3
+                                    && bc0.(2) > 0.0
+                                    && len1 >= 3
+                                    && bc1.(2) > 0.0
+                                 then bc0.(2) +. (tm *. (bc1.(2) -. bc0.(2)))
+                                 else if len0 >= 3 && bc0.(2) > 0.0 && is_hist
                                  then bc0.(2)
                                  else if a_f > 0.0
                                  then
                                    kalbach_slope_a
-                                     ~e_in_ev:en.e_in_ev
-                                     ~e_out_ev:e_q
+                                     ~e_in_ev:e_query
+                                     ~e_out_ev:em
                                      ~z:z_f
                                      ~a:a_f
                                  else 0.0
                                in
-                               sum0
-                               <- sum0
-                                  +. add_point_cm
-                                       ~e_in_ev:en.e_in_ev
-                                       ~e_out:e_q
-                                       ~w:w_q
-                                       ~r:r_q
-                                       ~a_km:a_q)
-                           done)
-                       done)
-                     else (
-                       let em = 0.5 *. (sa +. sb) in
-                       match find_group bounds_ev em with
-                       | None -> ()
-                       | Some dst ->
-                         let ta = if is_hist then 0.0 else (sa -. e0) *. inv_de in
-                         let tb = if is_hist then 0.0 else (sb -. e0) *. inv_de in
-                         let fa = f0_0 +. (ta *. (f0_1 -. f0_0)) in
-                         let fb = f0_0 +. (tb *. (f0_1 -. f0_0)) in
-                         let d_seg = sb -. sa in
-                         let w_seg = 0.5 *. (fa +. fb) *. d_seg in
-                         if w_seg > 0.0
-                         then (
-                           tmp.(dst) <- tmp.(dst) +. w_seg;
-                           sum0 <- sum0 +. w_seg;
-                           if lang = 2 && max_l >= 1
-                           then (
-                             let tm = if is_hist then 0.0 else (em -. e0) *. inv_de in
-                             let r0 = km_r_of bc0 in
-                             let r1 = km_r_of bc1 in
-                             let r_m = r0 +. (tm *. (r1 -. r0)) in
-                             let a_m =
-                               if len0 >= 3 && bc0.(2) > 0.0 && len1 >= 3 && bc1.(2) > 0.0
-                               then bc0.(2) +. (tm *. (bc1.(2) -. bc0.(2)))
-                               else if len0 >= 3 && bc0.(2) > 0.0 && is_hist
-                               then bc0.(2)
-                               else if a_f > 0.0
-                               then
-                                 kalbach_slope_a
-                                   ~e_in_ev:en.e_in_ev
-                                   ~e_out_ev:em
-                                   ~z:z_f
-                                   ~a:a_f
-                               else 0.0
-                             in
-                             let mom = kalbach_moments ~a:a_m ~r:r_m ~max_l in
-                             for l = 1 to max_l do
-                               tmp.((l * g) + dst)
-                               <- tmp.((l * g) + dst) +. (w_seg *. mom.(l))
-                             done)
-                           else if lang = 1
-                           then (
-                             let l_hi = min (max 0 max_l) (max len0 len1 - 1) in
-                             for l = 1 to l_hi do
-                               let b0 = if l < len0 then bc0.(l) else 0.0 in
-                               let b1 = if l < len1 then bc1.(l) else 0.0 in
-                               let ba = b0 +. (ta *. (b1 -. b0)) in
-                               let bb = b0 +. (tb *. (b1 -. b0)) in
-                               tmp.((l * g) + dst)
-                               <- tmp.((l * g) + dst) +. (0.5 *. (ba +. bb) *. d_seg)
-                             done)));
-                   sa <- sb;
-                   if bi >= 0 && bi < g && bounds_ev.(bi) <= sb then bi <- bi - 1
-                 done)
+                               let mom = kalbach_moments ~a:a_m ~r:r_m ~max_l in
+                               for l = 1 to max_l do
+                                 tmp.((l * g) + dst)
+                                 <- tmp.((l * g) + dst) +. (w_seg *. mom.(l))
+                               done)
+                             else if lang = 1
+                             then (
+                               let l_hi = min (max 0 max_l) (max len0 len1 - 1) in
+                               for l = 1 to l_hi do
+                                 let b0 = if l < len0 then bc0.(l) else 0.0 in
+                                 let b1 = if l < len1 then bc1.(l) else 0.0 in
+                                 let ba = b0 +. (ta *. (b1 -. b0)) in
+                                 let bb = b0 +. (tb *. (b1 -. b0)) in
+                                 tmp.((l * g) + dst)
+                                 <- tmp.((l * g) + dst)
+                                    +. (0.5 *. (ba +. bb) *. scale_f *. d_seg)
+                               done)));
+                     sa <- sb;
+                     if bi >= 0 && bi < g && bounds_ev.(bi) <= sb then bi <- bi - 1
+                   done))
              done);
            if sum0 > 0.0
            then (
@@ -694,8 +719,52 @@ let transfer_moments
                done
              done))
        in
-       accum_entry entries.(lo) ~weight:(mult *. (1.0 -. frac));
-       if hi <> lo && frac > 0.0 then accum_entry entries.(hi) ~weight:(mult *. frac)
+       if lo = hi || frac <= 0.0
+       then accum_entry ~e_query:e_in_ev ~ub_map:None entries.(lo) ~weight:mult
+       else (
+         let e_lo = entries.(lo) in
+         let e_hi = entries.(hi) in
+         let nep0 = Array.length e_lo.e_out_ev in
+         let nd0 = min nep0 (max 0 e_lo.nd) in
+         let n_cont0 = nep0 - nd0 in
+         let nep1 = Array.length e_hi.e_out_ev in
+         let nd1 = min nep1 (max 0 e_hi.nd) in
+         let n_cont1 = nep1 - nd1 in
+         if n_cont0 >= 2 && n_cont1 >= 2
+         then (
+           let a0 = e_lo.e_out_ev.(nd0) in
+           let b0 = e_lo.e_out_ev.(nep0 - 1) in
+           let d0 = b0 -. a0 in
+           let a1 = e_hi.e_out_ev.(nd1) in
+           let b1 = e_hi.e_out_ev.(nep1 - 1) in
+           let d1 = b1 -. a1 in
+           if d0 > 0.0 && d1 > 0.0
+           then (
+             (* ENDF-6 §6.2.3.1 unit-base interpolation *)
+             let a_dst = a0 +. (frac *. (a1 -. a0)) in
+             let b_dst = b0 +. (frac *. (b1 -. b0)) in
+             let ub = Some (a_dst, b_dst) in
+             accum_entry ~e_query:e_in_ev ~ub_map:ub e_lo ~weight:(mult *. (1.0 -. frac));
+             accum_entry ~e_query:e_in_ev ~ub_map:ub e_hi ~weight:(mult *. frac))
+           else (
+             accum_entry ~e_query:e_in_ev ~ub_map:None e_lo ~weight:(mult *. (1.0 -. frac));
+             accum_entry ~e_query:e_in_ev ~ub_map:None e_hi ~weight:(mult *. frac)))
+         else if n_cont0 = 1 && n_cont1 >= 2
+         then (
+           let a0 = e_lo.e_out_ev.(nd0) in
+           let a1 = e_hi.e_out_ev.(nd1) in
+           let b1 = e_hi.e_out_ev.(nep1 - 1) in
+           if b1 -. a1 > 0.0
+           then (
+             let a_dst = a0 +. (frac *. (a1 -. a0)) in
+             let b_dst = a0 +. (frac *. (b1 -. a0)) in
+             accum_entry ~e_query:e_in_ev ~ub_map:(Some (a_dst, b_dst)) e_hi ~weight:mult)
+           else (
+             accum_entry ~e_query:e_in_ev ~ub_map:None e_lo ~weight:(mult *. (1.0 -. frac));
+             accum_entry ~e_query:e_in_ev ~ub_map:None e_hi ~weight:(mult *. frac)))
+         else (
+           accum_entry ~e_query:e_in_ev ~ub_map:None e_lo ~weight:(mult *. (1.0 -. frac));
+           accum_entry ~e_query:e_in_ev ~ub_map:None e_hi ~weight:(mult *. frac)))
      | _ ->
        (match find_group bounds_ev e_in_ev with
         | Some dst -> out.(0).(dst) <- mult

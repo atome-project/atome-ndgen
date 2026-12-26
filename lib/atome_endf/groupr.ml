@@ -523,13 +523,21 @@ let transfer_csr_with_s1
           match neutron_prod_opt s with
           | Some p ->
             (match p.data with
-             | Mf6_correlated.Continuum_law1 _
-             | Mf6_correlated.N_body_law6 _
-             | Mf6_correlated.Lab_table_law7 _ ->
+             | Mf6_correlated.Continuum_law1 { entries; _ } ->
                let own_mf3 =
                  List.find_opt (fun (m : Mf3_xs.mf3_section) -> m.mt = s.mt) mf3
                in
-               Some (s, own_mf3)
+               let extra_es =
+                 Array.map
+                   (fun (en : Mf6_correlated.cont_energy_entry) -> en.e_in_ev)
+                   entries
+               in
+               Some (s, own_mf3, extra_es)
+             | Mf6_correlated.N_body_law6 _ | Mf6_correlated.Lab_table_law7 _ ->
+               let own_mf3 =
+                 List.find_opt (fun (m : Mf3_xs.mf3_section) -> m.mt = s.mt) mf3
+               in
+               Some (s, own_mf3, [||])
              | _ -> None)
           | None -> None)
         else None)
@@ -551,7 +559,7 @@ let transfer_csr_with_s1
       mf6_sections
   in
   let cont_mf6_mts =
-    List.map (fun ((s6 : Mf6_correlated.mf6_section), _) -> s6.mt) cont_mf6
+    List.map (fun ((s6 : Mf6_correlated.mf6_section), _, _) -> s6.mt) cont_mf6
   in
   let has_cont_mf6 mt = List.mem mt cont_mf6_mts in
   let has_any_51_91_mf3 =
@@ -583,8 +591,102 @@ let transfer_csr_with_s1
           | None -> None
           | Some m ->
             let mult = if s5.mt = 16 then 2.0 else if s5.mt = 17 then 3.0 else 1.0 in
-            Some (s5, m, mult)))
+            let extra_es =
+              Array.to_list s5.subsections
+              |> List.filter_map (fun (sub : Mf5_energy.subsection) ->
+                match sub.law with
+                | Mf5_energy.Tabulated_lf1 tab2 -> Some tab2.Endf_tab.z
+                | _ -> None)
+              |> Array.concat
+            in
+            Some (s5, m, mult, extra_es)))
       mf5
+  in
+  let iter_cont_quad
+    ~e_lo
+    ~e_hi
+    ~(mf3_opt : Mf3_xs.mf3_section option)
+    ~(extra_es : float array)
+    ~(f : float -> float -> unit)
+    =
+    let a_start, b_end =
+      match mf3_opt with
+      | Some sec ->
+        let tx = sec.Mf3_xs.table.Endf_tab.x in
+        let nt = Array.length tx in
+        if nt >= 2 then Float.max e_lo tx.(0), Float.min e_hi tx.(nt - 1) else e_lo, e_hi
+      | None -> e_lo, e_hi
+    in
+    if b_end > a_start
+    then (
+      let mutable bps = [] in
+      (match mf3_opt with
+       | Some sec ->
+         let tx = sec.Mf3_xs.table.Endf_tab.x in
+         for i = 0 to Array.length tx - 1 do
+           let x = tx.(i) in
+           if x > a_start && x < b_end then bps <- x :: bps
+         done
+       | None -> ());
+      for i = 0 to Array.length extra_es - 1 do
+        let x = extra_es.(i) in
+        if x > a_start && x < b_end then bps <- x :: bps
+      done;
+      let sorted = List.sort Float.compare bps in
+      let tol = 1e-12 *. Float.max 1.0 b_end in
+      let uniq_rev, _ =
+        List.fold_left
+          (fun (acc, prev) x ->
+            if x -. prev > tol && b_end -. x > tol then x :: acc, x else acc, prev)
+          ([ a_start ], a_start)
+          sorted
+      in
+      let pts = Array.of_list (List.rev (b_end :: uniq_rev)) in
+      let n_p = Array.length pts - 1 in
+      let eval_gl2 u0 u1 =
+        let du = u1 -. u0 in
+        if du > 0.0
+        then (
+          let w = 0.5 *. du in
+          f (u0 +. (gl2_a *. du)) w;
+          f (u0 +. (gl2_b *. du)) w)
+      in
+      if n_p = 1
+      then (
+        let u0 = pts.(0) in
+        let u1 = pts.(1) in
+        let du = u1 -. u0 in
+        let mid = 0.5 *. (u0 +. u1) in
+        let half = 0.5 *. du in
+        for ie = 0 to 7 do
+          f (mid +. (half *. Iarray.get gl8_x ie)) (half *. Iarray.get gl8_w ie)
+        done)
+      else if n_p <= 4
+      then
+        for p = 0 to n_p - 1 do
+          let u0 = pts.(p) in
+          let u1 = pts.(p + 1) in
+          let du = u1 -. u0 in
+          if du > 0.0
+          then (
+            let mid = 0.5 *. (u0 +. u1) in
+            let half = 0.5 *. du in
+            for ie = 0 to 3 do
+              f (mid +. (half *. Iarray.get gl4_x ie)) (half *. Iarray.get gl4_w ie)
+            done)
+        done
+      else if n_p <= 24
+      then
+        for p = 0 to n_p - 1 do
+          eval_gl2 pts.(p) pts.(p + 1)
+        done
+      else (
+        let max_p = 24 in
+        for p = 0 to max_p - 1 do
+          let i0 = p * n_p / max_p in
+          let i1 = (p + 1) * n_p / max_p in
+          if i1 > i0 then eval_gl2 pts.(i0) pts.(i1)
+        done))
   in
   (* Precompute energy-independent elastic kinematics and Legendre moments for all 8
      Gauss-Legendre CM cosine nodes once per nuclide. *)
@@ -753,7 +855,6 @@ let transfer_csr_with_s1
     let fl = flux.(src) in
     if e_hi > e_lo && fl > 0.0
     then (
-      let de = e_hi -. e_lo in
       denom_ref.(0) <- 0.0;
       Array.fill num_dense 0 (n_l * g) 0.0;
       (* 1. Pointwise-integrated elastic (MT=2) transfer *)
@@ -821,91 +922,55 @@ let transfer_csr_with_s1
         done;
       (* 2. Non-elastic transfer (MF=6 continuum, MF=3/4/6 discrete inelastic, MF=5
          continuum) *)
-      if cont_mf6 <> [] || cont_mf5 <> []
-      then
-        for ie = 0 to n_mu - 1 do
-          let e = 0.5 *. (e_hi +. e_lo +. (de *. Iarray.get gl8_x ie)) in
-          let w_e = 0.5 *. de *. Iarray.get gl8_w ie in
-          let phi_e = eval_phi e in
-          let w_phi = w_e *. phi_e in
-          (match sigma_other, cont_mf6 with
-           | _, [] -> ()
-           | Some sig_oth_tbl, _ ->
-             List.iter
-               (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
-                 let sig_mt =
-                   match own_mf3 with
-                   | Some sec -> eval_mf3_fast sec e
-                   | None -> if mf3 = [] then Reconr.eval_linear sig_oth_tbl e else 0.0
-                 in
-                 if sig_mt > 0.0
-                 then (
-                   let tm =
-                     Mf6_correlated.transfer_moments
-                       ~za
-                       ~awr
-                       s6
-                       ~e_in_ev:e
-                       ~bounds_ev
-                       ~max_l
-                   in
-                   let n_tm_l = min n_l (Array.length tm) in
-                   for l = 0 to n_tm_l - 1 do
-                     let n_dst = min g (Array.length tm.(l)) in
-                     let l_off = l * g in
-                     for dst = 0 to n_dst - 1 do
-                       let d_clamped = clamp_dst ~allow_upscatter ~src dst in
-                       let idx = l_off + d_clamped in
-                       num_dense.(idx)
-                       <- num_dense.(idx) +. (w_phi *. sig_mt *. tm.(l).(dst))
-                     done
-                   done))
-               cont_mf6
-           | None, _ ->
-             if mf3 <> []
-             then
-               List.iter
-                 (fun ((s6 : Mf6_correlated.mf6_section), own_mf3) ->
-                   match own_mf3 with
-                   | None -> ()
-                   | Some sec ->
-                     let sig_mt = eval_mf3_fast sec e in
-                     if sig_mt > 0.0
-                     then (
-                       let tm =
-                         Mf6_correlated.transfer_moments
-                           ~za
-                           ~awr
-                           s6
-                           ~e_in_ev:e
-                           ~bounds_ev
-                           ~max_l
-                       in
-                       let n_tm_l = min n_l (Array.length tm) in
-                       for l = 0 to n_tm_l - 1 do
-                         let n_dst = min g (Array.length tm.(l)) in
-                         let l_off = l * g in
-                         for dst = 0 to n_dst - 1 do
-                           let d_clamped = clamp_dst ~allow_upscatter ~src dst in
-                           let idx = l_off + d_clamped in
-                           num_dense.(idx)
-                           <- num_dense.(idx) +. (w_phi *. sig_mt *. tm.(l).(dst))
-                         done
-                       done))
-                 cont_mf6);
-          List.iter
-            (fun (s5, m3, mult) ->
-              let sig_mt = eval_mf3_fast m3 e in
+      List.iter
+        (fun ((s6 : Mf6_correlated.mf6_section), own_mf3, extra_es) ->
+          let eval_sig e =
+            match own_mf3 with
+            | Some sec -> eval_mf3_fast sec e
+            | None ->
+              (match sigma_other with
+               | Some sig_oth_tbl when mf3 = [] -> Reconr.eval_linear sig_oth_tbl e
+               | _ -> 0.0)
+          in
+          let active =
+            match own_mf3 with
+            | Some _ -> true
+            | None -> Option.is_some sigma_other && mf3 = []
+          in
+          if active
+          then
+            iter_cont_quad ~e_lo ~e_hi ~mf3_opt:own_mf3 ~extra_es ~f:(fun e w_e ->
+              let sig_mt = eval_sig e in
               if sig_mt > 0.0
               then (
-                let sp = Mf5_energy.group_spectrum s5 ~e_in_ev:e bounds_ev in
-                let scale = w_phi *. sig_mt *. mult in
-                for dst = 0 to min g (Array.length sp) - 1 do
-                  let d_clamped = clamp_dst ~allow_upscatter ~src dst in
-                  num_dense.(d_clamped) <- num_dense.(d_clamped) +. (scale *. sp.(dst))
-                done))
-            cont_mf5
-        done;
+                let w_phi = w_e *. eval_phi e in
+                let tm =
+                  Mf6_correlated.transfer_moments ~za ~awr s6 ~e_in_ev:e ~bounds_ev ~max_l
+                in
+                let n_tm_l = min n_l (Array.length tm) in
+                for l = 0 to n_tm_l - 1 do
+                  let n_dst = min g (Array.length tm.(l)) in
+                  let l_off = l * g in
+                  for dst = 0 to n_dst - 1 do
+                    let d_clamped = clamp_dst ~allow_upscatter ~src dst in
+                    let idx = l_off + d_clamped in
+                    num_dense.(idx) <- num_dense.(idx) +. (w_phi *. sig_mt *. tm.(l).(dst))
+                  done
+                done)))
+        cont_mf6;
+      List.iter
+        (fun (s5, m3, mult, extra_es) ->
+          iter_cont_quad ~e_lo ~e_hi ~mf3_opt:(Some m3) ~extra_es ~f:(fun e w_e ->
+            let sig_mt = eval_mf3_fast m3 e in
+            if sig_mt > 0.0
+            then (
+              let sp = Mf5_energy.group_spectrum s5 ~e_in_ev:e bounds_ev in
+              let scale = w_e *. eval_phi e *. sig_mt *. mult in
+              for dst = 0 to min g (Array.length sp) - 1 do
+                let d_clamped = clamp_dst ~allow_upscatter ~src dst in
+                num_dense.(d_clamped) <- num_dense.(d_clamped) +. (scale *. sp.(dst))
+              done)))
+        cont_mf5;
       if discrete_inel <> []
       then (
         let add_discrete_inel_pt ~m4_opt ~m6_ang_opt ~qi ~e ~w_e ~sig_mt =

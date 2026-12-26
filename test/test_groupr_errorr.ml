@@ -984,16 +984,21 @@ let test_groupr_upscatter_p1_mf6_chi_fixes () =
   let tm_mid =
     Mf6_correlated.transfer_moments mf6_law1 ~e_in_ev:5.05e6 ~bounds_ev:bounds_4g ~max_l:1
   in
-  (* At midpoint between 1e5 (lands in grp 0: 1e6..1e7) and 1e7 (lands in grp 2:
-     1e4..1e5), both groups must receive ~0.5 weight. *)
-  Alcotest.(check bool)
-    "MF=6 LAW=1 e_in interpolation blends grp 0"
-    true
-    (tm_mid.(0).(0) > 0.3 && tm_mid.(0).(0) < 0.7);
-  Alcotest.(check bool)
-    "MF=6 LAW=1 e_in interpolation blends grp 2"
-    true
-    (tm_mid.(0).(2) > 0.3 && tm_mid.(0).(2) < 0.7);
+  (* Under ENDF-6 §6.2.3.1 unit-base interpolation at midpoint e_in=5.05e6 (frac=0.5), the
+     domain maps to [1.025e6, 1.54e6] entirely inside grp 0 (1e6..1e7), with P1 blended
+     from 0.3 and 0.1 to 0.2. *)
+  Alcotest.(check (float 1e-12))
+    "MF=6 LAW=1 unit-base maps midpoint into grp 0"
+    1.0
+    tm_mid.(0).(0);
+  Alcotest.(check (float 1e-12))
+    "MF=6 LAW=1 unit-base leaves grp 2 empty"
+    0.0
+    tm_mid.(0).(2);
+  Alcotest.(check (float 1e-12))
+    "MF=6 LAW=1 e_in interpolation blends P1"
+    0.2
+    tm_mid.(1).(0);
   let mf3_91 : Mf3_xs.mf3_section =
     { mt = 91
     ; qm_ev = Units.ev 0.0
@@ -1174,9 +1179,14 @@ let test_groupr_upscatter_p1_mf6_chi_fixes () =
   in
   let v_mid = Mf5_energy.eval_spectrum sec_lf1 ~e_in_ev:5.5e6 ~e_out_ev:7.0e6 in
   Alcotest.(check (float 1e-9))
-    "LF=1 mid e_in at e_out=7MeV interpolates 0 and 0.1"
-    0.05
+    "LF=1 mid e_in at e_out=7MeV uses unit-base interpolation on [0, 7.5MeV]"
+    (2.0 /. 15.0)
     v_mid;
+  let v_outside = Mf5_energy.eval_spectrum sec_lf1 ~e_in_ev:5.5e6 ~e_out_ev:8.0e6 in
+  Alcotest.(check (float 1e-12))
+    "LF=1 mid e_in outside unit-base [0, 7.5MeV] == 0"
+    0.0
+    v_outside;
   let v_lo_clamp = Mf5_energy.eval_spectrum sec_lf1 ~e_in_ev:1.0e5 ~e_out_ev:2.0e6 in
   Alcotest.(check (float 1e-9)) "LF=1 clamps low e_in" 0.2 v_lo_clamp;
   let v_hi_clamp = Mf5_energy.eval_spectrum sec_lf1 ~e_in_ev:2.0e7 ~e_out_ev:7.0e6 in
@@ -2296,6 +2306,288 @@ let test_errorr_v7_physics_parity () =
              cov.rel_cov.((th_idx * ord) + th_idx)))
 ;;
 
+let test_v8_unit_base_and_errorr_npend0 () =
+  let mk_tab1_xy xs ys c2 : Endf_tab.tab1 =
+    { Endf_tab.c1 = 0.0
+    ; c2
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = Array.length xs; law = Endf_tab.Lin_lin } |]
+    ; x = xs
+    ; y = ys
+    }
+  in
+  let mk_mf3 mt xs_pts =
+    let xs = Array.map fst xs_pts in
+    let ys = Array.map snd xs_pts in
+    { Mf3_xs.mt
+    ; qm_ev = Units.ev 0.0
+    ; qi_ev = Units.ev 0.0
+    ; lr = 0
+    ; table = mk_tab1_xy xs ys 0.0
+    }
+  in
+  let find_blk (t : Errorr.tape) mt mt1 =
+    List.find (fun (b : Errorr.cov_block) -> b.mt = mt && b.mt1 = mt1) t.blocks
+  in
+  let iwt4 = Njoy_pipeline.default_iwt4_params in
+  (* (a) MF=5 LF=1 threshold unit-base interpolation: zero low-energy leak. *)
+  let t0_mf5 = mk_tab1_xy [| 100.0; 200.0; 300.0 |] [| 0.0; 1.0e-2; 0.0 |] 6.2e6 in
+  let t1_mf5 = mk_tab1_xy [| 1.0e4; 5.05e5; 1.0e6 |] [| 0.0; 2.020202e-6; 0.0 |] 7.0e6 in
+  let tab2_thr : Endf_tab.tab2 =
+    { Endf_tab.c1 = 0.0
+    ; c2 = 0.0
+    ; l1 = 0
+    ; l2 = 0
+    ; regions = [| { nbt = 2; law = Endf_tab.Lin_lin } |]
+    ; z = [| 6.2e6; 7.0e6 |]
+    ; tables = [| t0_mf5; t1_mf5 |]
+    }
+  in
+  let sec_mf5_thr : Mf5_energy.mf5_section =
+    { mt = 16
+    ; subsections =
+        [| { lf = 1
+           ; p_e = mk_tab1_xy [| 6.2e6; 2.0e7 |] [| 1.0; 1.0 |] 0.0
+           ; law = Mf5_energy.Tabulated_lf1 tab2_thr
+           }
+        |]
+    }
+  in
+  let bounds_ub = [| 1.0e6; 5.0015e5; 5.05e3; 300.0; 100.0 |] in
+  let sp_mid = Mf5_energy.group_spectrum sec_mf5_thr ~e_in_ev:6.6e6 bounds_ub in
+  Alcotest.(check (float 1e-12))
+    "MF=5 unit-base zero leak into [100, 300 eV]"
+    0.0
+    sp_mid.(3);
+  Alcotest.(check (float 1e-12))
+    "MF=5 unit-base zero leak into [300, 5.05 keV]"
+    0.0
+    sp_mid.(2);
+  Alcotest.(check (float 1e-12))
+    "MF=5 unit-base sum == 1.0 inside [5.05 keV, 500.15 keV]"
+    1.0
+    (sp_mid.(0) +. sp_mid.(1));
+  (* (b) MF=6 LAW=1 threshold unit-base interpolation: zero low-energy leak. *)
+  let mf6_thr : Mf6_correlated.mf6_section =
+    { mt = 16
+    ; frame_lab = true
+    ; products =
+        [| { zap = 1.0
+           ; awp = 1.0
+           ; lip = 0
+           ; law = 1
+           ; yield = mk_tab1_xy [| 6.2e6; 2.0e7 |] [| 1.0; 1.0 |] 0.0
+           ; data =
+               Mf6_correlated.Continuum_law1
+                 { lang = 1
+                 ; lep = 2
+                 ; entries =
+                     [| { e_in_ev = 6.2e6
+                        ; nd = 0
+                        ; e_out_ev = [| 100.0; 200.0; 300.0 |]
+                        ; b_coeffs = [| [| 0.0 |]; [| 1.0e-2 |]; [| 0.0 |] |]
+                        }
+                      ; { e_in_ev = 7.0e6
+                        ; nd = 0
+                        ; e_out_ev = [| 1.0e4; 5.05e5; 1.0e6 |]
+                        ; b_coeffs = [| [| 0.0 |]; [| 2.020202e-6 |]; [| 0.0 |] |]
+                        }
+                     |]
+                 }
+           }
+        |]
+    }
+  in
+  let tm_mid =
+    Mf6_correlated.transfer_moments mf6_thr ~e_in_ev:6.6e6 ~bounds_ev:bounds_ub ~max_l:0
+  in
+  Alcotest.(check (float 1e-12))
+    "MF=6 unit-base zero leak into [100, 300 eV]"
+    0.0
+    tm_mid.(0).(3);
+  Alcotest.(check (float 1e-12))
+    "MF=6 unit-base zero leak into [300, 5.05 keV]"
+    0.0
+    tm_mid.(0).(2);
+  Alcotest.(check (float 1e-12))
+    "MF=6 unit-base sum == 1.0 inside [5.05 keV, 500.15 keV]"
+    1.0
+    (tm_mid.(0).(0) +. tm_mid.(0).(1));
+  (* (c) ERRORR partial-group NC LTY=0 (B-10 MT=4 g=6 analog). *)
+  let e_lo_b = 497870.7 in
+  let e_hi_b = 820850.0 in
+  let e_nc_b = 790713.8 in
+  let bounds_b10 = [| e_hi_b; e_lo_b |] in
+  let f_phi_b = log (e_hi_b /. e_nc_b) /. log (e_hi_b /. e_lo_b) in
+  let ctx_b10 : Errorr_native.weight_context =
+    { iwt4
+    ; broadened_t0 = None
+    ; mf3 =
+        [ mk_mf3 1 [| e_lo_b, 10.0; e_hi_b, 10.0 |]
+        ; mk_mf3 2 [| e_lo_b, 8.0; e_hi_b, 8.0 |]
+        ; mk_mf3 4 [| e_nc_b, 0.0; e_hi_b, 0.1 |]
+        ]
+    ; nubars = []
+    ; mf5_fission = None
+    ; chi_prompt = None
+    }
+  in
+  let mk_ni_b v : Mf3x_cov.ni_sub =
+    { lb = 1; ls = 0; ek = [| e_lo_b; e_hi_b |]; el = [||]; f_vals = [| v |] }
+  in
+  let t_b10 =
+    Errorr_native.collapse_to_errorr_tape
+      ~xs_ctx:ctx_b10
+      ~mat:525
+      ~za:5010
+      ~awr:9.93
+      ~temp_k:293.6
+      ~energy_bounds_ev:bounds_b10
+      [ { mf = 33
+        ; mt = 1
+        ; za = 5010
+        ; awr = 9.93
+        ; subsections = [| { mat1 = 0; mt1 = 1; nc = [||]; ni = [| mk_ni_b 0.04 |] } |]
+        }
+      ; { mf = 33
+        ; mt = 2
+        ; za = 5010
+        ; awr = 9.93
+        ; subsections = [| { mat1 = 0; mt1 = 2; nc = [||]; ni = [| mk_ni_b 0.01 |] } |]
+        }
+      ; { mf = 33
+        ; mt = 4
+        ; za = 5010
+        ; awr = 9.93
+        ; subsections =
+            [| { mat1 = 0
+               ; mt1 = 4
+               ; nc =
+                   [| { e1 = e_nc_b
+                      ; e2 = e_hi_b
+                      ; coeffs = [| 1.0; -1.0 |]
+                      ; mts = [| 1; 2 |]
+                      }
+                   |]
+               ; ni = [||]
+               }
+            |]
+        }
+      ]
+  in
+  let b44_b10 = find_blk t_b10 4 4 in
+  let s4_g =
+    let de = e_hi_b -. e_nc_b in
+    let phi_ov = log (e_hi_b /. e_nc_b) in
+    let phi_tot = log (e_hi_b /. e_lo_b) in
+    let num = 0.1 *. (e_hi_b -. e_nc_b -. (e_nc_b *. log (e_hi_b /. e_nc_b))) /. de in
+    let _ = phi_ov in
+    num /. phi_tot
+  in
+  let unmasked_var =
+    (10.0 /. s4_g *. (10.0 /. s4_g) *. 0.04) +. (8.0 /. s4_g *. (8.0 /. s4_g) *. 0.01)
+  in
+  let expected_var = f_phi_b *. f_phi_b *. unmasked_var in
+  let rel_err = abs_float (b44_b10.matrix.(0) -. expected_var) /. expected_var in
+  Alcotest.(check bool)
+    (Printf.sprintf
+       "NC partial-group B-10 Var(4,4)=%.3e matches masked %.3e (rel=%.4f)"
+       b44_b10.matrix.(0)
+       expected_var
+       rel_err)
+    true
+    (rel_err < 0.02);
+  (* (d) ERRORR resonant MT=102 uses iwt=4 flux weighting (not broadened_t0 spikes). *)
+  let bounds_na = [| 2.0e7; 5.0e6; 200.0; 100.0 |] in
+  let cap_pw : Reconr.pointwise_xs =
+    { energies_ev = [| 100.0; 149.9; 150.0; 175.0; 200.0 |]
+    ; sigma_b = [| 1.0; 1.0; 1000.0; 1000.0; 1000.0 |]
+    }
+  in
+  let flat_pw : Reconr.pointwise_xs =
+    { energies_ev = [| 100.0; 200.0 |]; sigma_b = [| 1.0; 1.0 |] }
+  in
+  let broadened_na : Reconr.reconstructed_nuclide =
+    { total = { grid = flat_pw; n_intervals_split = 0; max_rel_error = 0.0 }
+    ; elastic = flat_pw
+    ; fission = { energies_ev = [| 100.0; 200.0 |]; sigma_b = [| 0.0; 0.0 |] }
+    ; capture = cap_pw
+    ; other = { energies_ev = [| 100.0; 200.0 |]; sigma_b = [| 0.0; 0.0 |] }
+    }
+  in
+  let ctx_na : Errorr_native.weight_context =
+    { iwt4
+    ; broadened_t0 = Some broadened_na
+    ; mf3 = [ mk_mf3 16 [| 1.0e7, 0.0; 2.0e7, 2.0 |] ]
+    ; nubars = []
+    ; mf5_fission = None
+    ; chi_prompt = None
+    }
+  in
+  let t_na =
+    Errorr_native.collapse_to_errorr_tape
+      ~xs_ctx:ctx_na
+      ~mat:1125
+      ~za:11023
+      ~awr:22.79
+      ~temp_k:293.6
+      ~energy_bounds_ev:bounds_na
+      [ { mf = 33
+        ; mt = 102
+        ; za = 11023
+        ; awr = 22.79
+        ; subsections =
+            [| { mat1 = 0
+               ; mt1 = 102
+               ; nc = [||]
+               ; ni =
+                   [| { lb = 1
+                      ; ls = 0
+                      ; ek = [| 100.0; 150.0; 200.0 |]
+                      ; el = [||]
+                      ; f_vals = [| 0.01; 1.0 |]
+                      }
+                   |]
+               }
+            |]
+        }
+      ; { mf = 33
+        ; mt = 16
+        ; za = 11023
+        ; awr = 22.79
+        ; subsections =
+            [| { mat1 = 0
+               ; mt1 = 16
+               ; nc = [||]
+               ; ni =
+                   [| { lb = 1
+                      ; ls = 0
+                      ; ek = [| 100.0; 2.0e7 |]
+                      ; el = [||]
+                      ; f_vals = [| 0.25 |]
+                      }
+                   |]
+               }
+            |]
+        }
+      ]
+  in
+  let w0 = log (150.0 /. 100.0) /. log (200.0 /. 100.0) in
+  let w1 = log (200.0 /. 150.0) /. log (200.0 /. 100.0) in
+  let exp_na_var = (w0 *. w0 *. 0.01) +. (w1 *. w1 *. 1.0) in
+  let b102 = find_blk t_na 102 102 in
+  let b16 = find_blk t_na 16 16 in
+  Alcotest.(check (float 1e-6))
+    "MT=102 flux-weighted Var(102,102) ignores broadened_t0 spike"
+    exp_na_var
+    b102.matrix.(8);
+  Alcotest.(check (float 1e-12))
+    "MT=16 below-threshold group Var(16,16) == 0"
+    0.0
+    b16.matrix.(8)
+;;
+
 let suite =
   [ Alcotest.test_case
       "groupr_iwt4_and_elastic_transfer"
@@ -2336,5 +2628,9 @@ let suite =
       `Quick
       test_groupr_v6_parity_physics_fixes
   ; Alcotest.test_case "errorr_v7_physics_parity" `Quick test_errorr_v7_physics_parity
+  ; Alcotest.test_case
+      "v8_unit_base_and_errorr_npend0"
+      `Quick
+      test_v8_unit_base_and_errorr_npend0
   ]
 ;;

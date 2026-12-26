@@ -390,31 +390,36 @@ let build_rel_weights
   ~mt
   ~g
   ~(bounds : float array)
+  ~(group_phi : float array)
+  ~(group_xs_cache : (int, float array option) Hashtbl.t)
   (ek : float array)
   =
   match ctx_opt with
   | None -> build_unweighted_weights ~g ~bounds ek
   | Some ctx ->
-    (match lookup_rx_curve ctx mt with
-     | None -> build_unweighted_weights ~g ~bounds ek
-     | Some curve ->
-       let nbins = max 0 (Array.length ek - 1) in
-       let weights = Array.make (g * nbins) 0.0 in
-       for grp = 0 to g - 1 do
-         let e_hi = bounds.(grp) in
-         let e_lo = bounds.(grp + 1) in
-         let denom = integrate_rx_interval ~ctx curve e_lo e_hi in
-         if denom > 0.0
-         then (
-           let row_off = grp * nbins in
-           for k = 0 to nbins - 1 do
-             let lo = Float.max e_lo ek.(k) in
-             let hi = Float.min e_hi ek.(k + 1) in
-             if hi > lo
-             then weights.(row_off + k) <- integrate_rx_interval ~ctx curve lo hi /. denom
-           done)
-       done;
-       weights)
+    let sr_opt = get_group_xs ~ctx ~g ~bounds ~group_phi ~cache:group_xs_cache mt in
+    let iwt4 = ctx.iwt4 in
+    let nbins = max 0 (Array.length ek - 1) in
+    let weights = Array.make (g * nbins) 0.0 in
+    for grp = 0 to g - 1 do
+      let active =
+        match sr_opt with
+        | Some sr -> sr.(grp) > 0.0
+        | None -> true
+      in
+      let denom = group_phi.(grp) in
+      if active && denom > 0.0
+      then (
+        let e_hi = bounds.(grp) in
+        let e_lo = bounds.(grp + 1) in
+        let row_off = grp * nbins in
+        for k = 0 to nbins - 1 do
+          let lo = Float.max e_lo ek.(k) in
+          let hi = Float.min e_hi ek.(k + 1) in
+          if hi > lo then weights.(row_off + k) <- integrate_flux ~iwt4 lo hi /. denom
+        done)
+    done;
+    weights
 ;;
 
 let read_sym_or_rect ~(is_sym : bool) ~nbins ~(f_vals : float array) k1 k2 =
@@ -627,11 +632,21 @@ let accum_ni
     | 1 ->
       let nf = Array.length ni.f_vals in
       let lim = min nbins nf in
-      let wr = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
+      let wr =
+        build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ~group_phi ~group_xs_cache ni.ek
+      in
       let wc =
         if row_mt = col_mt
         then wr
-        else build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.ek
+        else
+          build_rel_weights
+            ~ctx_opt
+            ~mt:col_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
       in
       for g1 = 0 to g - 1 do
         let w1_off = g1 * nbins in
@@ -651,11 +666,21 @@ let accum_ni
     | 2 ->
       let nf = Array.length ni.f_vals in
       let lim = min nbins nf in
-      let wr = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
+      let wr =
+        build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ~group_phi ~group_xs_cache ni.ek
+      in
       let wc =
         if row_mt = col_mt
         then wr
-        else build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.ek
+        else
+          build_rel_weights
+            ~ctx_opt
+            ~mt:col_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
       in
       let v1 =
         Array.init g (fun g1 ->
@@ -690,8 +715,26 @@ let accum_ni
       then (
         let nbins_k = nk - 1 in
         let nbins_l = lt - 1 in
-        let wr = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
-        let wc = build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.el in
+        let wr =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:row_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
+        in
+        let wc =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:col_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.el
+        in
         let v1 =
           Array.init g (fun g1 ->
             let off = g1 * nbins_k in
@@ -719,11 +762,28 @@ let accum_ni
         done)
       else (
         let lim = min nbins nf in
-        let wr = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
+        let wr =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:row_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
+        in
         let wc =
           if row_mt = col_mt
           then wr
-          else build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.ek
+          else
+            build_rel_weights
+              ~ctx_opt
+              ~mt:col_mt
+              ~g
+              ~bounds
+              ~group_phi
+              ~group_xs_cache
+              ni.ek
         in
         let v1 =
           Array.init g (fun g1 ->
@@ -758,17 +818,51 @@ let accum_ni
       then (
         let nbins_k = nk - 1 in
         let nbins_l = lt - 1 in
-        let wr_k = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
+        let wr_k =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:row_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
+        in
         let wc_k =
           if row_mt = col_mt
           then wr_k
-          else build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.ek
+          else
+            build_rel_weights
+              ~ctx_opt
+              ~mt:col_mt
+              ~g
+              ~bounds
+              ~group_phi
+              ~group_xs_cache
+              ni.ek
         in
-        let wr_l = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.el in
+        let wr_l =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:row_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.el
+        in
         let wc_l =
           if row_mt = col_mt
           then wr_l
-          else build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.el
+          else
+            build_rel_weights
+              ~ctx_opt
+              ~mt:col_mt
+              ~g
+              ~bounds
+              ~group_phi
+              ~group_xs_cache
+              ni.el
         in
         let v1 =
           Array.init g (fun g1 ->
@@ -806,11 +900,28 @@ let accum_ni
         done)
       else (
         let lim = min nbins nf in
-        let wr = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
+        let wr =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:row_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
+        in
         let wc =
           if row_mt = col_mt
           then wr
-          else build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.ek
+          else
+            build_rel_weights
+              ~ctx_opt
+              ~mt:col_mt
+              ~g
+              ~bounds
+              ~group_phi
+              ~group_xs_cache
+              ni.ek
         in
         let v1 =
           Array.init g (fun g1 ->
@@ -839,11 +950,21 @@ let accum_ni
         done)
     | 5 | 7 ->
       let is_sym = ni.ls = 1 in
-      let wr = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
+      let wr =
+        build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ~group_phi ~group_xs_cache ni.ek
+      in
       let wc =
         if row_mt = col_mt
         then wr
-        else build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.ek
+        else
+          build_rel_weights
+            ~ctx_opt
+            ~mt:col_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
       in
       for g1 = 0 to g - 1 do
         let w1_off = g1 * nbins in
@@ -874,8 +995,26 @@ let accum_ni
         let nr = ner - 1 in
         let nc = nec - 1 in
         let nf = Array.length ni.f_vals in
-        let wr = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ni.ek in
-        let wc = build_rel_weights ~ctx_opt ~mt:col_mt ~g ~bounds ni.el in
+        let wr =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:row_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.ek
+        in
+        let wc =
+          build_rel_weights
+            ~ctx_opt
+            ~mt:col_mt
+            ~g
+            ~bounds
+            ~group_phi
+            ~group_xs_cache
+            ni.el
+        in
         for g1 = 0 to g - 1 do
           let w1_off = g1 * nr in
           for g2 = 0 to g - 1 do
@@ -931,7 +1070,9 @@ let accum_ni
     | 9 ->
       let nf = Array.length ni.f_vals in
       let lim = min nbins nf in
-      let weights = build_unweighted_weights ~g ~bounds ni.ek in
+      let weights =
+        build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds ~group_phi ~group_xs_cache ni.ek
+      in
       for grp = 0 to g - 1 do
         let off = grp * nbins in
         let mutable v = #0.0 in
@@ -977,7 +1118,16 @@ let compute_nc_r_coeffs
   (nc : Mf3x_cov.nc_sub)
   =
   let n_terms = min (Array.length nc.mts) (Array.length nc.coeffs) in
-  let mask_2d = build_rel_weights ~ctx_opt ~mt:row_mt ~g ~bounds [| nc.e1; nc.e2 |] in
+  let mask_2d =
+    build_rel_weights
+      ~ctx_opt
+      ~mt:row_mt
+      ~g
+      ~bounds
+      ~group_phi
+      ~group_xs_cache
+      [| nc.e1; nc.e2 |]
+  in
   let r_coeff = Array.make (n_terms * g) 0.0 in
   let s_row_opt =
     match ctx_opt with
