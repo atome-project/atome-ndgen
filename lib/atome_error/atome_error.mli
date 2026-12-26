@@ -1,6 +1,6 @@
 @@ (* SPDX-License-Identifier: MIT *) portable
 
-(** Centralized OxCaml error definitions for [atome_service_a].
+(** Centralized OxCaml error definitions for [atome-ndgen].
 
     Organized by layer temperature:
     - Hot compute kernels: [immediate] status enums returned in unboxed tuples
@@ -83,6 +83,161 @@ module Endf_record : sig
         }
     | Non_positive_za of int
     | Invalid_nuclide of Nuclide_id.t
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** ENDF-6 TAB1/TAB2 interpolation table errors. *)
+module Endf_tab : sig
+  (* types *)
+  type t : immutable_data =
+    | Endf_error of Endf_record.t
+    | Invalid_interp_code of int
+    | Non_ascending_x of
+        { idx : int
+        ; prev : float#
+        ; cur : float#
+        }
+    | Empty_table
+    | Mismatched_xy_length of
+        { nx : int
+        ; ny : int
+        }
+    | Invalid_nbt of
+        { idx : int
+        ; nbt : int
+        ; np : int
+        }
+    | Region_count_mismatch of
+        { got : int
+        ; expected : int
+        }
+    | Out_of_range_query of
+        { x : float#
+        ; lo : float#
+        ; hi : float#
+        }
+    | Invalid_log_argument of
+        { law : string
+        ; x : float#
+        ; y : float#
+        }
+    | Non_positive_spacing of
+        { idx : int
+        ; x0 : float#
+        ; x1 : float#
+        }
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** ENDF-6 MF=2/MT=151 resonance parameter parsing and evaluation errors. *)
+module Mf2_resonance : sig
+  (* types *)
+  type t : immutable_data =
+    | Endf_error of Endf_record.t
+    | Endf_tab_error of Endf_tab.t
+    | Invalid_lru of int
+    | Invalid_lrf of int
+    | Unsupported_formalism of int
+    | Unsupported_nro of int
+    | Unsupported_l_value of int
+    | Negative_width of
+        { idx : int
+        ; width : float#
+        }
+    | Non_positive_resonance_energy of float#
+    | Invalid_spin of float#
+    | Truncated_section of string
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** RECONR resonance reconstruction and linearization errors. *)
+module Reconr : sig
+  (* types *)
+  type t : immutable_data =
+    | Endf_error of Endf_record.t
+    | Endf_tab_error of Endf_tab.t
+    | Mf2_error of Mf2_resonance.t
+    | Linearization_failed of
+        { energy_ev : float#
+        ; err : float#
+        ; tolerance : float#
+        }
+    | Channel_closure_violation of
+        { energy_ev : float#
+        ; total_b : float#
+        ; sum_partials_b : float#
+        }
+    | Negative_cross_section of
+        { energy_ev : float#
+        ; sigma_b : float#
+        ; channel : string
+        }
+    | Empty_grid
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** BROADR exact SIGMA1 Doppler-broadening errors. *)
+module Broadr : sig
+  (* types *)
+  type t : immutable_data =
+    | Invalid_temperature of
+        { t_ref_k : float#
+        ; t_target_k : float#
+        }
+    | Invalid_awr of float#
+    | Invalid_tolerance of float#
+    | Empty_grid
+    | Non_ascending_grid of int
+    | Reconr_error of Reconr.t
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** PURR unresolved-resonance probability-table errors. *)
+module Purr : sig
+  (* types *)
+  type t : immutable_data =
+    | Invalid_config of string
+    | Invalid_temperature of float#
+    | Invalid_urr_params of string
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** ENDF-6 MF=1 nubar and MF=4/5/6 secondary distribution parsing errors. *)
+module Mf456 : sig
+  (* types *)
+  type t : immutable_data =
+    | Endf_error of Endf_record.t
+    | Endf_tab_error of Endf_tab.t
+    | Unsupported_law of
+        { mf : int
+        ; law : int
+        }
+    | Invalid_frame of int
+    | Invalid_distribution of string
 
   (* functions *)
   val equal : t -> t -> bool
@@ -372,6 +527,59 @@ module Gendf : sig
         ; t_idx : int
         ; s0_idx : int
         ; g : int
+        }
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** Native GROUPR multigroup collapse errors. *)
+module Groupr : sig
+  (* types *)
+  type t : immutable_data =
+    | Invalid_group_bounds
+    | Invalid_legendre_order of int
+    | Invalid_weight_params of string
+    | Mf456_error of Mf456.t
+    | Gendf_error of Gendf.t
+    | Empty_reaction_set
+
+  (* functions *)
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+  val to_string : t -> string
+end
+
+(** Continuous-energy Schema 3.0.0-ce validation and I/O errors. *)
+module Ce_validate : sig
+  (* types *)
+  type t : immutable_data =
+    | Empty_nuclides
+    | Empty_temperatures
+    | Empty_union_grid
+    | Non_ascending_zais
+    | Non_ascending_temperatures
+    | Non_ascending_energy_grid of int
+    | Invalid_union_index of int
+    | Negative_or_non_finite_xs of
+        { zai : int
+        ; mt : int
+        }
+    | Total_closure_mismatch of
+        { zai : int
+        ; energy_ev : float#
+        }
+    | Invalid_urr_table of
+        { zai : int
+        ; detail : string
+        }
+    | Io_error of string
+    | Manifest_error of string
+    | Checksum_mismatch of
+        { expected : string
+        ; got : string
         }
 
   (* functions *)
@@ -1017,6 +1225,14 @@ module App : sig
   type t : immutable_data =
     | Nuclide of Nuclide_id.t
     | Endf of Endf_record.t
+    | Endf_tab of Endf_tab.t
+    | Mf2_resonance of Mf2_resonance.t
+    | Reconr of Reconr.t
+    | Broadr of Broadr.t
+    | Purr of Purr.t
+    | Mf456 of Mf456.t
+    | Groupr of Groupr.t
+    | Ce_validate of Ce_validate.t
     | Mf1_mt458 of Mf1_mt458.t
     | Mf8_mt454_459 of Mf8_mt454_459.t
     | Mf8_mt457 of Mf8_mt457.t

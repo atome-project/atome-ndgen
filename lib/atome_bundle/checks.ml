@@ -1,7 +1,9 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Allocation-free string-array lookup shared by the bundle validators and the group
-    collapse. *)
+(** Allocation-free string-array lookup and unboxed numeric reductions shared by the
+    bundle validators and the group collapse. *)
+
+module F = Stdlib_upstream_compatible.Float_u
 
 (* - functions section - *)
 
@@ -62,15 +64,26 @@ let[@zero_alloc] all_in_range (arr : float array) ~lo ~hi : bool =
   ok
 ;;
 
-let max_abs_f64 (arr : float array) : float =
+let[@zero_alloc] max_abs_f64_u (arr : float array) : float# =
   let n = Array.length arr in
-  let mutable m = 0.0 in
+  let mutable m = #0.0 in
   for i = 0 to n - 1 do
-    let v = arr.(i) in
-    let av = if v < 0.0 then -.v else v in
-    if av > m then m <- av
+    let v = F.of_float arr.(i) in
+    let av = F.abs v in
+    if F.to_float av > F.to_float m then m <- av
   done;
   m
+;;
+
+let max_abs_f64 (arr : float array) : float = F.to_float (max_abs_f64_u arr)
+
+let[@zero_alloc] sum_f64_u (arr : float array) : float# =
+  let n = Array.length arr in
+  let mutable s = #0.0 in
+  for i = 0 to n - 1 do
+    s <- F.add s (F.of_float arr.(i))
+  done;
+  s
 ;;
 
 let[@zero_alloc] contains_substring ~(haystack : string) ~(needle : string) : bool =

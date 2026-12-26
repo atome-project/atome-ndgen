@@ -839,11 +839,132 @@ module Pipeline = struct
   let to_string err = Format.asprintf "%a" pp err
 end
 
+module Groupr = struct
+  (* types *)
+  type t =
+    | Invalid_group_bounds
+    | Invalid_legendre_order of int
+    | Invalid_weight_params of string
+    | Mf456_error of Mf456.t
+    | Gendf_error of Gendf.t
+    | Empty_reaction_set
+
+  (* functions *)
+  let pp fmt = function
+    | Invalid_group_bounds -> Format.pp_print_string fmt "invalid GROUPR energy bounds"
+    | Invalid_legendre_order l -> Format.fprintf fmt "invalid GROUPR Legendre order: %d" l
+    | Invalid_weight_params s -> Format.fprintf fmt "invalid GROUPR weight params: %s" s
+    | Mf456_error e -> Mf456.pp fmt e
+    | Gendf_error e -> Gendf.pp fmt e
+    | Empty_reaction_set -> Format.pp_print_string fmt "empty GROUPR reaction set"
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Invalid_group_bounds, Invalid_group_bounds -> true
+    | Invalid_legendre_order x, Invalid_legendre_order y -> x = y
+    | Invalid_weight_params x, Invalid_weight_params y -> x = y
+    | Mf456_error x, Mf456_error y -> Mf456.equal x y
+    | Gendf_error x, Gendf_error y -> Gendf.equal x y
+    | Empty_reaction_set, Empty_reaction_set -> true
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
+module Ce_validate = struct
+  (* types *)
+  type t =
+    | Empty_nuclides
+    | Empty_temperatures
+    | Empty_union_grid
+    | Non_ascending_zais
+    | Non_ascending_temperatures
+    | Non_ascending_energy_grid of int
+    | Invalid_union_index of int
+    | Negative_or_non_finite_xs of
+        { zai : int
+        ; mt : int
+        }
+    | Total_closure_mismatch of
+        { zai : int
+        ; energy_ev : float#
+        }
+    | Invalid_urr_table of
+        { zai : int
+        ; detail : string
+        }
+    | Io_error of string
+    | Manifest_error of string
+    | Checksum_mismatch of
+        { expected : string
+        ; got : string
+        }
+
+  (* functions *)
+  let pp fmt = function
+    | Empty_nuclides -> Format.pp_print_string fmt "CE bundle has no nuclides"
+    | Empty_temperatures -> Format.pp_print_string fmt "CE bundle has no temperatures"
+    | Empty_union_grid -> Format.pp_print_string fmt "CE bundle has empty union grid"
+    | Non_ascending_zais -> Format.pp_print_string fmt "CE nuclide ZAIs not ascending"
+    | Non_ascending_temperatures ->
+      Format.pp_print_string fmt "CE temperature grid not ascending"
+    | Non_ascending_energy_grid z ->
+      Format.fprintf fmt "CE energy grid not ascending for ZAI %d" z
+    | Invalid_union_index z -> Format.fprintf fmt "CE invalid union_grid_idx for ZAI %d" z
+    | Negative_or_non_finite_xs { zai; mt } ->
+      Format.fprintf fmt "CE negative/non-finite XS for ZAI %d MT=%d" zai mt
+    | Total_closure_mismatch { zai; energy_ev } ->
+      Format.fprintf
+        fmt
+        "CE MT=1 closure mismatch for ZAI %d at E=%.12g eV"
+        zai
+        (F.to_float energy_ev)
+    | Invalid_urr_table { zai; detail } ->
+      Format.fprintf fmt "CE invalid URR table for ZAI %d: %s" zai detail
+    | Io_error s -> Format.fprintf fmt "CE I/O error: %s" s
+    | Manifest_error s -> Format.fprintf fmt "CE manifest error: %s" s
+    | Checksum_mismatch { expected; got } ->
+      Format.fprintf fmt "CE checksum mismatch: expected %s got %s" expected got
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Empty_nuclides, Empty_nuclides
+    | Empty_temperatures, Empty_temperatures
+    | Empty_union_grid, Empty_union_grid
+    | Non_ascending_zais, Non_ascending_zais
+    | Non_ascending_temperatures, Non_ascending_temperatures -> true
+    | Non_ascending_energy_grid x, Non_ascending_energy_grid y -> x = y
+    | Invalid_union_index x, Invalid_union_index y -> x = y
+    | Negative_or_non_finite_xs x, Negative_or_non_finite_xs y ->
+      x.zai = y.zai && x.mt = y.mt
+    | Total_closure_mismatch x, Total_closure_mismatch y ->
+      x.zai = y.zai && eq_f x.energy_ev y.energy_ev
+    | Invalid_urr_table x, Invalid_urr_table y -> x.zai = y.zai && x.detail = y.detail
+    | Io_error x, Io_error y -> x = y
+    | Manifest_error x, Manifest_error y -> x = y
+    | Checksum_mismatch x, Checksum_mismatch y -> x.expected = y.expected && x.got = y.got
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
 module App = struct
   (* types *)
   type t =
     | Nuclide of Nuclide_id.t
     | Endf of Endf_record.t
+    | Endf_tab of Endf_tab.t
+    | Mf2_resonance of Mf2_resonance.t
+    | Reconr of Reconr.t
+    | Broadr of Broadr.t
+    | Purr of Purr.t
+    | Mf456 of Mf456.t
+    | Groupr of Groupr.t
+    | Ce_validate of Ce_validate.t
     | Mf1_mt458 of Mf1_mt458.t
     | Mf8_mt454_459 of Mf8_mt454_459.t
     | Mf8_mt457 of Mf8_mt457.t
@@ -867,6 +988,14 @@ module App = struct
     match a, b with
     | Nuclide x, Nuclide y -> Nuclide_id.equal x y
     | Endf x, Endf y -> Endf_record.equal x y
+    | Endf_tab x, Endf_tab y -> Endf_tab.equal x y
+    | Mf2_resonance x, Mf2_resonance y -> Mf2_resonance.equal x y
+    | Reconr x, Reconr y -> Reconr.equal x y
+    | Broadr x, Broadr y -> Broadr.equal x y
+    | Purr x, Purr y -> Purr.equal x y
+    | Mf456 x, Mf456 y -> Mf456.equal x y
+    | Groupr x, Groupr y -> Groupr.equal x y
+    | Ce_validate x, Ce_validate y -> Ce_validate.equal x y
     | Mf1_mt458 x, Mf1_mt458 y -> Mf1_mt458.equal x y
     | Mf8_mt454_459 x, Mf8_mt454_459 y -> Mf8_mt454_459.equal x y
     | Mf8_mt457 x, Mf8_mt457 y -> Mf8_mt457.equal x y
@@ -888,6 +1017,14 @@ module App = struct
   let rec pp fmt = function
     | Nuclide e -> Nuclide_id.pp fmt e
     | Endf e -> Endf_record.pp fmt e
+    | Endf_tab e -> Endf_tab.pp fmt e
+    | Mf2_resonance e -> Mf2_resonance.pp fmt e
+    | Reconr e -> Reconr.pp fmt e
+    | Broadr e -> Broadr.pp fmt e
+    | Purr e -> Purr.pp fmt e
+    | Mf456 e -> Mf456.pp fmt e
+    | Groupr e -> Groupr.pp fmt e
+    | Ce_validate e -> Ce_validate.pp fmt e
     | Mf1_mt458 e -> Mf1_mt458.pp fmt e
     | Mf8_mt454_459 e -> Mf8_mt454_459.pp fmt e
     | Mf8_mt457 e -> Mf8_mt457.pp fmt e

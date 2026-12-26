@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Single-threaded NJOY2016 vs. Atome Service A (OxCaml) parity benchmark harness.
+# Single-threaded NJOY2016 vs. atome-ndgen (OxCaml) parity benchmark harness.
 # Implements the protocol in doc/ROADMAP-VALIDATION-THRESHOLDS.md:
 #   - Pinned NJOY2016 Release (-O3), bracketed optionally by -O3 -ffp-contract=off
 #     and -O3 -march=native builds.
@@ -17,7 +17,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/bench_njoy_parity.sh --njoy <njoy_bin> --atome <service_a_bin> \
+Usage: scripts/bench_njoy_parity.sh --njoy <njoy_bin> --atome <atome_ndgen_bin> \
          --tapes-dir <dir_with_endf_or_gendf> [--out <report_dir>] [--runs <N>] [--warmup <N>]
 
 Modes:
@@ -213,7 +213,7 @@ if [[ "$MODE" == "module" ]]; then
   fi
   run_ab_case "$CASE_LABEL" "$NJOY_CMD" "$ATOME_CMD"
 elif [[ "$MODE" == "parse-gendf" ]]; then
-  echo "error: --mode parse-gendf is not implemented (no standalone GENDF-only timing subcommand in atome_service_a)." >&2
+  echo "error: --mode parse-gendf is not implemented (no standalone GENDF-only timing subcommand in atome-ndgen)." >&2
   echo "       Use --mode module --njoy-cmd <cmd> --atome-cmd <cmd> for paired A/B benchmarking." >&2
   exit 2
 else

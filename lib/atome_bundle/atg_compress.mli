@@ -1,8 +1,13 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Insight 4: Arithmetic Tensor Geometry (ATG) 4D Bondarenko self-shielding
-    [(rx, T, sigma0, g)] TT-SVD compression with exact L2-optimal Pool Adjacent Violators
-    (PAV) [sigma0] monotonicity projection and hard [0.85x] anti-bloat gating.
+(** Arithmetic Tensor Geometry (ATG) 4D Bondarenko self-shielding [(rx, T, sigma0, g)]
+    TT-SVD compression with exact L2-optimal Pool Adjacent Violators (PAV) [sigma0]
+    monotonicity projection and hard [0.85x] anti-bloat gating.
+
+    Memory layout: all matrices and Gram buffers ([A A^T] or [A^T A]) are flat row-major
+    unboxed [float array] slabs mutated in place by cyclic Jacobi eigensolves with unboxed
+    [Float_u] ([float#]) / [let mutable] inner rotations, avoiding nested
+    [float array array] indirection and full unfolded-matrix materialization.
 
     Note: [P0] scattering SVD ([scatter_p0_svd]) was retired after live 33G JEFF-3.3
     benchmarks showed full-rank triangular matrices (0.50x bloat vs. sparse CSR); sparse

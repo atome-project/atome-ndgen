@@ -3,3 +3,12 @@ _opam/
 export/
 .vscode/
 .DS_Store
+rocq/_build/
+*.vo
+*.vok
+*.vos
+*.glob
+*.aux
+.lia.cache
+.nia.cache
+.nra.cache

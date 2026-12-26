@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: _opam
-          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome_service_a.opam', 'dune-project', '.ocamlformat') }}
+          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome-ndgen.opam', 'dune-project', '.ocamlformat') }}
           lookup-only: true
       - name: Clear base _opam before restoring full OxCaml switch cache
         if: steps.check-oxcaml-cache.outputs.cache-hit == 'true'
@@ -46,40 +46,119 @@ jobs:
         uses: actions/cache@v5
         with:
           path: _opam
-          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome_service_a.opam', 'dune-project', '.ocamlformat') }}
+          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome-ndgen.opam', 'dune-project', '.ocamlformat') }}
       - name: Install OxCaml dependencies and ocamlformat
         if: steps.cache-oxcaml.outputs.cache-hit != 'true'
         run: |
           NPROC="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
           opam install --yes --jobs="${NPROC}" . --deps-only --with-test --with-dev-setup
+      - name: Check OxCaml SPDX, banners, and .mli docstrings
+        run: ./scripts/check_ocaml_style.sh
       - name: Check shell script syntax
         run: bash -n scripts/*.sh scripts/lib/*.sh
       - name: Lint shell scripts (shellcheck)
         if: runner.os == 'Linux'
         run: shellcheck -S error -x scripts/*.sh scripts/lib/*.sh
+      - name: Verify native --no-njoy pipeline dry-run
+        run: ./scripts/colab_jeff33_pipeline.sh --dry-run --no-njoy --skip-openmc
       - name: Verify generated opam file is up to date
         run: |
-          opam exec -- dune build atome_service_a.opam
-          git diff --exit-code atome_service_a.opam
+          opam exec -- dune build atome-ndgen.opam
+          git diff --exit-code atome-ndgen.opam
       - name: Format check (ocamlformat)
         run: opam exec -- dune build @fmt
+      - name: Dev build (warnings as errors)
+        run: opam exec -- dune build
       - name: Release build
         run: opam exec -- dune build --profile release
       - name: Run all OxCaml and QCheck tests
         run: opam exec -- dune runtest --profile release
+      - name: Verify reconr-check self-test
+        run: opam exec -- dune exec --profile release -- atome-ndgen reconr-check
+      - name: Verify 180-nuclide burnup inventory and multi-library config emission
+        run: |
+          opam exec -- dune exec --profile release -- atome-ndgen inventory-info
+          TMP="$(mktemp -d)"
+          for lib in jeff33 jeff40 endfb81 jendl5; do
+            opam exec -- dune exec --profile release -- atome-ndgen emit-multilib-config "${lib}" xmas172 "${TMP}/${lib}.json"
+          done
+          rm -rf "${TMP}"
       - name: Verify CLI version string
         run: |
-          GOT="$(opam exec -- dune exec --profile release -- atome_service_a version)"
+          GOT="$(opam exec -- dune exec --profile release -- atome-ndgen version)"
           echo "version: ${GOT}"
-          test "${GOT}" = "atome_service_a 0.1.0"
+          test "${GOT}" = "atome-ndgen 0.1.0"
+
+  rocq-replay:
+    name: Rocq 9.3.1 / Flocq / Interval Replay & Switch-Lock Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up opam
+        uses: ocaml/setup-ocaml@v3
+        with:
+          opam-pin: false
+          ocaml-compiler: 5.3.0
+      - name: Install system dependencies for Rocq/Flocq opam depexts
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgmp-dev pkg-config clang
+      - name: Check Rocq opam switch cache
+        id: check-rocq-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: _opam
+          key: rocq-opam-${{ runner.os }}-5.3.0-${{ hashFiles('rocq/atome-rocq.opam.switch') }}
+          lookup-only: true
+      - name: Clear base _opam before restoring full Rocq switch cache
+        if: steps.check-rocq-cache.outputs.cache-hit == 'true'
+        run: rm -rf _opam
+      - name: Cache installed Rocq/Flocq/Interval opam switch
+        id: cache-rocq
+        uses: actions/cache@v5
+        with:
+          path: _opam
+          key: rocq-opam-${{ runner.os }}-5.3.0-${{ hashFiles('rocq/atome-rocq.opam.switch') }}
+      - name: Install exact versions parsed from rocq/atome-rocq.opam.switch
+        if: steps.cache-rocq.outputs.cache-hit != 'true'
+        run: |
+          opam repo add --all-switches --set-default coq-released https://rocq-prover.org/opam/released
+          PKGS="$(python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("rocq/atome-rocq.opam.switch").read_text(encoding="utf-8")
+          block = re.search(r"installed:\s*\[(.*?)\]", text, flags=re.DOTALL).group(1)
+          tracked = {
+              "rocq-core", "rocq-runtime", "rocq-prover", "rocq-stdlib",
+              "coq-flocq", "coq-interval", "coq-coquelicot",
+              "rocq-mathcomp-ssreflect", "rocq-bignums", "dune",
+          }
+          out = []
+          for tok in re.findall(r'"([^"]+)"', block):
+              name, ver = tok.split(".", 1)
+              if name in tracked:
+                  out.append(f"{name}.{ver}")
+          print(" ".join(sorted(out)))
+          PY
+          )"
+          echo "Installing locked packages: ${PKGS}"
+          opam install --yes --jobs="$(nproc)" ${PKGS}
+      - name: Verify installed opam versions match rocq/atome-rocq.opam.switch
+        run: opam exec -- ./scripts/check_rocq_switch.sh
+      - name: Build Rocq proofs out-of-tree & run strict/assumption/bridge audits
+        run: |
+          opam exec -- dune build --root rocq
+          ./scripts/check_rocq_style.sh
+          ./scripts/check_rocq_axioms.sh --strict
+          opam exec -- ./scripts/check_rocq_assumptions.sh
+          ./scripts/check_bridge_map.sh
 
   ci-gate:
     name: Required CI Gate
     if: always()
-    needs: [oxcaml]
+    needs: [oxcaml, rocq-replay]
     runs-on: ubuntu-latest
     steps:
       - name: Require all CI jobs to succeed
         run: |
           echo "oxcaml=${{ needs.oxcaml.result }}"
+          echo "rocq-replay=${{ needs.rocq-replay.result }}"
           test "${{ needs.oxcaml.result }}" = "success"
+          test "${{ needs.rocq-replay.result }}" = "success"

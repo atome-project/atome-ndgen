@@ -1,9 +1,15 @@
 @@ (* SPDX-License-Identifier: MIT *) portable
 
-(** HDF5 read/write bindings backed by native C stubs.
+(** HDF5 read/write bindings backed by native C23 stubs ([hdf5_stubs.c]).
 
-    Calls are thread-safe (serialized internally) and disable HDF5 object time tracking on
-    file creation so identical inputs produce byte-identical outputs. *)
+    Safety & determinism invariants:
+    - All [H5*] calls serialize under a process-wide C mutex strictly *outside* the OCaml
+      runtime lock ([caml_release_runtime_system]) after copying inputs out of the managed
+      heap, preventing GC lock-order deadlocks with custom-block finalizers.
+    - Small numeric writes ([<= ATOME_H5_STACK_ELEMS = 64]) stage on the C stack to avoid
+      [malloc]/[free] churn; larger datasets spill to C heap without Bigarray staging.
+    - Object creation timestamps are disabled via [untimed_create_plist] so identical
+      bundle inputs produce byte-identical HDF5 files and SHA-256 digests across OSes. *)
 
 (* - types section - *)
 

@@ -8,6 +8,7 @@
 (** [(region_id, mu_g[G])] pairs. *)
 type sph_table = (string * float array) array
 
+(** OpenMC tally score selector (0-based score index or score name). *)
 type score_selector =
   | Score_index of int
   | Score_name of string
@@ -99,8 +100,10 @@ val sph_vw_from_openmc_statepoint
   -> unit
   -> (sph_table, Atome_error.Sph.t) result
 
+(** Loads per-region Tier-1 pin form factors from JSON object [{"regions": { ... }}]. *)
 val load_pin_recon_json : string -> (pin_recon_table, Atome_error.Sph.t) result
 
+(** Writes per-region Tier-1 pin form factors to JSON at [~path]. *)
 val write_pin_recon_json
   :  path:string
   -> pin_recon_table

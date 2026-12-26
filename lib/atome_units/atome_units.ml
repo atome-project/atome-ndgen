@@ -22,6 +22,43 @@ module Units = struct
   external ev : float -> ev qty @@ portable = "%identity"
   external s_inv : float -> s_inv qty @@ portable = "%identity"
 
+  (* zero-cost array coercions *)
+  external barn_array : float array -> barn qty array @@ portable = "%identity"
+  external float_array_of_barn : barn qty array -> float array @@ portable = "%identity"
+  external cm_inv_array : float array -> cm_inv qty array @@ portable = "%identity"
+
+  external float_array_of_cm_inv
+    :  cm_inv qty array
+    -> float array
+    @@ portable
+    = "%identity"
+
+  external atom_per_b_cm_array
+    :  float array
+    -> atom_per_b_cm qty array
+    @@ portable
+    = "%identity"
+
+  external float_array_of_atom_per_b_cm
+    :  atom_per_b_cm qty array
+    -> float array
+    @@ portable
+    = "%identity"
+
+  external kelvin_array : float array -> kelvin qty array @@ portable = "%identity"
+
+  external float_array_of_kelvin
+    :  kelvin qty array
+    -> float array
+    @@ portable
+    = "%identity"
+
+  external ev_array : float array -> ev qty array @@ portable = "%identity"
+  external float_array_of_ev : ev qty array -> float array @@ portable = "%identity"
+  external s_inv_array : float array -> s_inv qty array @@ portable = "%identity"
+  external float_array_of_s_inv : s_inv qty array -> float array @@ portable = "%identity"
+  external to_float_array : 'u qty array -> float array @@ portable = "%identity"
+
   (* functions *)
   external to_float : 'u qty -> float @@ portable = "%identity"
 

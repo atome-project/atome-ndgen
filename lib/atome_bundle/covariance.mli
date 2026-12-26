@@ -6,9 +6,10 @@
     elastic (2), inelastic (4), (n,2n) (16), fission (18), capture (102), nubar (452 or
     456), and prompt fission spectrum (1018). The assembled matrix [C] is symmetrized,
     projected onto the PSD cone, and factored as lower-triangular [L] satisfying
-    [L L^T = C_clip]. *)
+    [L L^T = C_clip]. The low-level linear algebra is implemented in the private
+    [Covariance_numeric] module and re-exported here. *)
 
-(* - types section - *)
+(* - numeric types section - *)
 
 type clip =
   { clipped : float array (** PSD, symmetric, non-negative diagonal *)
@@ -25,6 +26,8 @@ type factor =
   ; zero_pivots : int (** zero columns in the Cholesky attempt *)
   }
 
+(* - assembly types section - *)
+
 type nuclide_report =
   { cov : Types.nuclide_covariance
   ; dropped : int list (** present reactions not in the canonical kept set *)
@@ -35,7 +38,7 @@ type nuclide_report =
   ; llt_max_abs_err : float
   }
 
-(* - functions section - *)
+(* - numeric functions section - *)
 
 (** Frobenius norm [sqrt(sum_ij a_ij^2)]. *)
 val frobenius : float array -> float
@@ -72,6 +75,8 @@ val max_diagonal : float array -> int -> float
 (** Factors [cl.clipped], switching to a square-root factor fallback when Cholesky
     reconstruction residual exceeds [1e-12 * max_diag]. *)
 val factor_of_clip : ?rel_pivot_tol:float -> clip -> int -> factor
+
+(* - assembly functions section - *)
 
 (** Assembles, validates, PSD-clips, and factors one nuclide's covariance matrix from its
     parsed ERRORR tapes [(path, tape)]. Returns [(None, dropped)] if no kept reaction

@@ -13,7 +13,7 @@
 (maintainers "atome-project <contact@buzzybis.com>" "BuzzY_ <contact@buzzybis.com>")
 
 (package
- (name atome_service_a)
+ (name atome-ndgen)
  (synopsis "Atome nuclear data compiler (OxCaml JEFF/ENDF pipeline)")
  (depends
   (ocaml (>= 5.4))

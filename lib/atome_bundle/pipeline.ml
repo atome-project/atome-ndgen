@@ -202,7 +202,7 @@ let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config
         (match
            List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.delayed_lambda_s_inv) gnucs
          with
-         | Some arr when Array.length arr > 0 -> Array.map Units.s_inv arr
+         | Some arr when Array.length arr > 0 -> Units.s_inv_array arr
          | _ ->
            [%log.t.warn
              assemble_log

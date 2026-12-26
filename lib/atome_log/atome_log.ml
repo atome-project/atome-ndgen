@@ -235,7 +235,8 @@ end
 
 module Sink = struct
   (* types *)
-  type buffer = Entry.t list ref guarded
+  type entry_buf = { mutable entries : Entry.t list }
+  type buffer = entry_buf guarded
   type text_buffer = Buffer.t guarded
   type clock_fn = { now : unit -> string @@ portable } [@@unboxed]
 
@@ -273,7 +274,7 @@ module Sink = struct
   ;;
 
   let create_buffer_stamped clock =
-    let b = make_guarded (fun () -> ref []) in
+    let b = make_guarded (fun () -> { entries = [] }) in
     b, Entry_buffer { buf = b; clock }
   ;;
 
@@ -291,17 +292,17 @@ module Sink = struct
   ;;
 
   let buffer_entries (b : buffer) : Entry.t list =
-    extract_guarded b (fun r -> List.rev !r)
+    extract_guarded b (fun r -> List.rev r.entries)
   ;;
 
   let buffer_drain (b : buffer) : Entry.t list =
     extract_guarded b (fun r ->
-      let out = List.rev !r in
-      r := [];
+      let out = List.rev r.entries in
+      r.entries <- [];
       out)
   ;;
 
-  let buffer_clear (b : buffer) : unit = with_guarded b (fun r -> r := [])
+  let buffer_clear (b : buffer) : unit = with_guarded b (fun r -> r.entries <- [])
 
   let text_buffer_contents (b : text_buffer) : string =
     extract_guarded b (fun buf -> Buffer.contents buf)
@@ -334,7 +335,7 @@ module Sink = struct
         | None, Some { now } -> { entry with time = Some (now ()) }
         | _ -> entry
       in
-      with_guarded b (fun r -> r := entry :: !r)
+      with_guarded b (fun r -> r.entries <- entry :: r.entries)
     | Text_buffer { format; buf } ->
       let line = format_entry format entry in
       with_guarded buf (fun b ->

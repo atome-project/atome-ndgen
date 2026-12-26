@@ -22,7 +22,7 @@ These are the concrete numeric pass/fail gates required before closing each mile
 
 | Check | Pass Threshold |
 | :--- | :--- |
-| Coordinated package/CLI rename | `atome_service_a` → `atome-ndgen` passes `dune build`, `dune runtest`, and `atome-results` cross-language tests with zero broken callers |
+| Coordinated package/CLI rename | `atome_service_a` → `atome-ndgen` passes `dune build`, `dune runtest`, and `atome-results` cross-language tests with zero broken callers *(M11 rename complete in `atome-ndgen`)* |
 
 ## M20 (`v0.4.0`) — Retire `ERRORR` + Thermal Scattering & Fine Grids (`Schema 2.1`)
 
@@ -32,12 +32,13 @@ These are the concrete numeric pass/fail gates required before closing each mile
 | Legacy `ERRORR` dependency | Zero external calls to Fortran `NJOY2016 ERRORR` |
 | Thermal `172` / `361`-group water & graphite bundles | Validate cleanly inside `atome-nuclear` (`Schema 2.1`) |
 
-## M25 (`v0.6.0`) — Retire Pointwise Modules (`RECONR`, `BROADR`, `UNRESR`) & Burnup Expansion
+## M25 (`v0.6.0`) — Retire Pointwise Modules (`RECONR`, `BROADR`, `PURR`/`UNRESR`) & Burnup Expansion
 
 | Check | Pass Threshold |
 | :--- | :--- |
 | Pointwise cross sections (`reconr` + `broadr`) vs. `NJOY2016` | `< 0.05%` pointwise error (`< 0.01%` resonance integral error) |
-| Unresolved resonance tables (`unresr`) vs. `NJOY2016` | `<= 0.1%` across `[1, 1e10]` barn background dilutions |
+| Unresolved resonance probability tables (`purr`/`unresr`) vs. `NJOY2016` | `<= 0.1%` across `[1, 1e10]` barn background dilutions (`20` bins, `64` ladders, deterministic `SplitMix64`) |
+| `Schema 3.x-CE` vs. independent `ACE` path (`atome-mc` `MC-2`) | `8`-nuclide cross-validation green (`U-238`, `Pu-239`, `U-235`, `Na-23`, `Fe-56`, `B-10`, `Li-6`, `Li-7`) |
 | 150–300 nuclide burnup bundle reproducibility | Deterministic build with identical SHA-256 across macOS and Linux |
 | Runtime performance | Strictly faster than single-threaded `NJOY2016` Fortran |
 

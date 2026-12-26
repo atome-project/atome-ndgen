@@ -3,7 +3,7 @@
 ; - tests section                                                            - ;
 
 (test
- (name test_service_a)
+ (name test_ndgen)
  (deps
   (env_var ATOME_UNITS_INC)
   ../bin/main.exe

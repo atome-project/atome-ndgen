@@ -1,7 +1,17 @@
 @@ (* SPDX-License-Identifier: MIT *) portable
 
 (** Fritsch-Carlson PCHIP interpolation in [ln(sigma0)] and Ribon-Maillard / Stieltjes
-    probability-table subgroup mutual resonance shielding. *)
+    probability-table subgroup mutual resonance shielding.
+
+    Hot-path architecture:
+    - [pchip_bracket] returns an unboxed 6-tuple [#(lo, hi, h00, h10_h, h01, h11_h)] under
+      [[@@zero_alloc]] so callers perform one binary search and reuse the cubic Hermite
+      basis across all 5 self-shielded reactions with zero heap allocation.
+    - [fit_probability_table] solves the 3-band [4 x 4] Sanathanan-Koerner normal
+      equations in preallocated flat row-major [ata] ([16]) and [atb] ([4]) buffers via an
+      in-place [[@zero_alloc]] Gaussian elimination solver.
+    - [eval_mutual_shielding_5] reuses flat preallocated index/length buffers and
+      [let mutable] accumulators across the Cartesian probability-table state product. *)
 
 (* - types section - *)
 

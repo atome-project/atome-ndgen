@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Shared filesystem and fixture utilities for the Service A test suite. *)
+(** Shared filesystem and fixture utilities for the atome-ndgen test suite. *)
 
 (* - functions section - *)
 

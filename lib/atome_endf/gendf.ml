@@ -243,12 +243,18 @@ let merge_temp_blocks
           let inf_mt455 = rx_mt 455 in
           let inf_mt456 = rx_mt 456 in
           (* MT51-91 levels: the inelastic fallback for every group where MT4 is absent or
-             not positive (built even when MT4 exists, as before). *)
+             not positive (flat array build, no intermediate list). *)
           let inf_inel_levels =
-            Array.init (91 - 51 + 1) (fun k -> rx_mt (51 + k))
-            |> Array.to_list
-            |> List.filter_map Fun.id
-            |> Array.of_list
+            let tmp = Array.make (91 - 51 + 1) [||] in
+            let mutable cnt = 0 in
+            for k = 0 to 91 - 51 do
+              match rx_mt (51 + k) with
+              | Some arr ->
+                tmp.(cnt) <- arr;
+                cnt <- cnt + 1
+              | None -> ()
+            done;
+            if cnt = Array.length tmp then tmp else Array.sub tmp 0 cnt
           in
           let has_mt101 = Option.is_some inf_mt101 in
           (* 1. Infinite-dilution sigma_inf [N_rx * G] at lowest T and max sigma0 *)
@@ -317,104 +323,9 @@ let merge_temp_blocks
           let stride_rx = nt * ns0 * ng in
           (* Per-nuclide f-factor anomaly counters, logged once as a summary (each entry
              only at debug: a 1968-group tape can have thousands). *)
-          let n_tiny_f = ref 0 in
-          let min_tiny_f = ref 1.0 in
-          let n_roundoff_clamped = ref 0 in
-          let store_f ~rx_idx ~rx_name ~it ~is ~g ~base ~sig_val ~sig_inf_val =
-            if not (sig_inf_val > Float.neg_infinity && sig_inf_val < Float.infinity)
-            then
-              Some
-                (E.Invalid_sigma_inf
-                   { zai = zai_int; sigma_inf = F.of_float sig_inf_val; rx_name; g })
-            else if not (sig_val > Float.neg_infinity && sig_val < Float.infinity)
-            then
-              Some
-                (E.Invalid_sigma
-                   { zai = zai_int
-                   ; sigma = F.of_float sig_val
-                   ; rx_name
-                   ; t_idx = it
-                   ; s0_idx = is
-                   ; g
-                   })
-            else (
-              let dst_idx = (rx_idx * stride_rx) + base in
-              let err =
-                if sig_inf_val <= 0.0
-                then (
-                  f_factors.(dst_idx) <- 1.0;
-                  None)
-                else if sig_val <= 0.0
-                then (
-                  (* Fine-group (1968G) NJOY2016 GROUPR/PURR quadrature at small sigma0
-                     can emit tiny negative roundoff (e.g. -3e-4 b on Mn-55 capture) or
-                     zero in a sub-threshold bin. Reject large negatives; clamp roundoff
-                     cleanly. *)
-                  let neg_tol = 0.05 *. Float.max 1.0 sig_inf_val in
-                  if sig_val < -.neg_tol
-                  then
-                    Some
-                      (E.Invalid_sigma
-                         { zai = zai_int
-                         ; sigma = F.of_float sig_val
-                         ; rx_name
-                         ; t_idx = it
-                         ; s0_idx = is
-                         ; g
-                         })
-                  else (
-                    let v =
-                      match rx_name with
-                      | "total" | "p1_transport" -> 1.0
-                      | _ -> 1e-12
-                    in
-                    incr n_roundoff_clamped;
-                    [%log.t.debug
-                      log
-                        "GENDF round-off sigma clamped"
-                        ~zai:(zai_int : int)
-                        (rx_name : string)
-                        ~sigma:(sig_val : float)
-                        ~f_factor:(v : float)
-                        ~t_idx:(it : int)
-                        ~s0_idx:(is : int)
-                        ~group:(g : int)];
-                    f_factors.(dst_idx) <- v;
-                    None))
-                else (
-                  let ratio = sig_val /. sig_inf_val in
-                  if not (ratio > 0.0 && ratio < Float.infinity)
-                  then
-                    Some
-                      (E.Invalid_f_factor
-                         { zai = zai_int
-                         ; ratio = F.of_float ratio
-                         ; sigma = F.of_float sig_val
-                         ; sigma_inf = F.of_float sig_inf_val
-                         ; rx_name
-                         ; t_idx = it
-                         ; s0_idx = is
-                         ; g
-                         })
-                  else (
-                    if ratio < 1e-6
-                    then (
-                      incr n_tiny_f;
-                      if ratio < !min_tiny_f then min_tiny_f := ratio;
-                      [%log.t.debug
-                        log
-                          "tiny GENDF f-factor"
-                          ~zai:(zai_int : int)
-                          (rx_name : string)
-                          (ratio : float)
-                          ~t_idx:(it : int)
-                          ~s0_idx:(is : int)
-                          ~group:(g : int)]);
-                    f_factors.(dst_idx) <- ratio;
-                    None))
-              in
-              err)
-          in
+          let mutable n_tiny_f = 0 in
+          let mutable min_tiny_f = 1.0 in
+          let mutable n_roundoff_clamped = 0 in
           let mutable f_err = None in
           for it = 0 to nt - 1 do
             if Option.is_none f_err
@@ -449,83 +360,125 @@ let merge_temp_blocks
                         let cand = total_p1 -. s1_at s1_tab is g in
                         if cand > 0.0 then cand else total_p1
                       in
-                      let e0 =
-                        store_f
-                          ~rx_idx:0
-                          ~rx_name:"total"
-                          ~it
-                          ~is
-                          ~g
-                          ~base
-                          ~sig_val:st
-                          ~sig_inf_val:st_inf
-                      in
-                      let e1 =
-                        if Option.is_some e0
-                        then e0
-                        else
-                          store_f
-                            ~rx_idx:1
-                            ~rx_name:"capture"
-                            ~it
-                            ~is
-                            ~g
-                            ~base
-                            ~sig_val:sc
-                            ~sig_inf_val:sc_inf
-                      in
-                      let e2 =
-                        if Option.is_some e1
-                        then e1
-                        else
-                          store_f
-                            ~rx_idx:2
-                            ~rx_name:"fission"
-                            ~it
-                            ~is
-                            ~g
-                            ~base
-                            ~sig_val:sf
-                            ~sig_inf_val:sf_inf
-                      in
-                      let e3 =
-                        if Option.is_some e2
-                        then e2
-                        else
-                          store_f
-                            ~rx_idx:3
-                            ~rx_name:"elastic"
-                            ~it
-                            ~is
-                            ~g
-                            ~base
-                            ~sig_val:sel
-                            ~sig_inf_val:sel_inf
-                      in
-                      let e4 =
-                        if Option.is_some e3
-                        then e3
-                        else
-                          store_f
-                            ~rx_idx:4
-                            ~rx_name:"p1_transport"
-                            ~it
-                            ~is
-                            ~g
-                            ~base
-                            ~sig_val:str
-                            ~sig_inf_val:sig_tr_inf.(g)
-                      in
-                      if Option.is_some e4 then f_err <- e4)
+                      let mutable rx_idx = 0 in
+                      while rx_idx < 5 && Option.is_none f_err do
+                        let rx_name, sig_val, sig_inf_val =
+                          match rx_idx with
+                          | 0 -> "total", st, st_inf
+                          | 1 -> "capture", sc, sc_inf
+                          | 2 -> "fission", sf, sf_inf
+                          | 3 -> "elastic", sel, sel_inf
+                          | _ -> "p1_transport", str, sig_tr_inf.(g)
+                        in
+                        if not
+                             (sig_inf_val > Float.neg_infinity
+                              && sig_inf_val < Float.infinity)
+                        then
+                          f_err
+                          <- Some
+                               (E.Invalid_sigma_inf
+                                  { zai = zai_int
+                                  ; sigma_inf = F.of_float sig_inf_val
+                                  ; rx_name
+                                  ; g
+                                  })
+                        else if not
+                                  (sig_val > Float.neg_infinity
+                                   && sig_val < Float.infinity)
+                        then
+                          f_err
+                          <- Some
+                               (E.Invalid_sigma
+                                  { zai = zai_int
+                                  ; sigma = F.of_float sig_val
+                                  ; rx_name
+                                  ; t_idx = it
+                                  ; s0_idx = is
+                                  ; g
+                                  })
+                        else (
+                          let dst_idx = (rx_idx * stride_rx) + base in
+                          if sig_inf_val <= 0.0
+                          then f_factors.(dst_idx) <- 1.0
+                          else if sig_val <= 0.0
+                          then (
+                            (* Fine-group (1968G) NJOY2016 GROUPR/PURR quadrature at small
+                               sigma0 can emit tiny negative roundoff (e.g. -3e-4 b on
+                               Mn-55 capture) or zero in a sub-threshold bin. Reject large
+                               negatives; clamp roundoff cleanly. *)
+                            let neg_tol = 0.05 *. Float.max 1.0 sig_inf_val in
+                            if sig_val < -.neg_tol
+                            then
+                              f_err
+                              <- Some
+                                   (E.Invalid_sigma
+                                      { zai = zai_int
+                                      ; sigma = F.of_float sig_val
+                                      ; rx_name
+                                      ; t_idx = it
+                                      ; s0_idx = is
+                                      ; g
+                                      })
+                            else (
+                              let v =
+                                match rx_name with
+                                | "total" | "p1_transport" -> 1.0
+                                | _ -> 1e-12
+                              in
+                              n_roundoff_clamped <- n_roundoff_clamped + 1;
+                              [%log.t.debug
+                                log
+                                  "GENDF round-off sigma clamped"
+                                  ~zai:(zai_int : int)
+                                  (rx_name : string)
+                                  ~sigma:(sig_val : float)
+                                  ~f_factor:(v : float)
+                                  ~t_idx:(it : int)
+                                  ~s0_idx:(is : int)
+                                  ~group:(g : int)];
+                              f_factors.(dst_idx) <- v))
+                          else (
+                            let ratio = sig_val /. sig_inf_val in
+                            if not (ratio > 0.0 && ratio < Float.infinity)
+                            then
+                              f_err
+                              <- Some
+                                   (E.Invalid_f_factor
+                                      { zai = zai_int
+                                      ; ratio = F.of_float ratio
+                                      ; sigma = F.of_float sig_val
+                                      ; sigma_inf = F.of_float sig_inf_val
+                                      ; rx_name
+                                      ; t_idx = it
+                                      ; s0_idx = is
+                                      ; g
+                                      })
+                            else (
+                              if ratio < 1e-6
+                              then (
+                                n_tiny_f <- n_tiny_f + 1;
+                                if ratio < min_tiny_f then min_tiny_f <- ratio;
+                                [%log.t.debug
+                                  log
+                                    "tiny GENDF f-factor"
+                                    ~zai:(zai_int : int)
+                                    (rx_name : string)
+                                    (ratio : float)
+                                    ~t_idx:(it : int)
+                                    ~s0_idx:(is : int)
+                                    ~group:(g : int)]);
+                              f_factors.(dst_idx) <- ratio)));
+                        rx_idx <- rx_idx + 1
+                      done)
                   done
               done)
           done;
           (match f_err with
            | Some e -> Error e
            | None ->
-             let tiny_f_factors = !n_tiny_f in
-             let min_tiny_ratio = !min_tiny_f in
-             let roundoff_clamped = !n_roundoff_clamped in
+             let tiny_f_factors = n_tiny_f in
+             let min_tiny_ratio = min_tiny_f in
+             let roundoff_clamped = n_roundoff_clamped in
              if tiny_f_factors > 0 || roundoff_clamped > 0
              then
                [%log.t.warn

@@ -341,14 +341,25 @@ let write_bundle ~out_dir (b : bundle) =
               b.covariances);
           let h5_sha256 = sha256_file_streaming stage_h5 in
           let json_floats arr =
-            `List (Array.to_list (Array.map (fun q -> `Float (Units.to_float q)) arr))
+            let mutable acc = [] in
+            for i = Array.length arr - 1 downto 0 do
+              acc <- `Float (Units.to_float arr.(i)) :: acc
+            done;
+            `List acc
           in
           let json_strings arr =
-            `List (Array.to_list (Array.map (fun s -> `String s) arr))
+            let mutable acc = [] in
+            for i = Array.length arr - 1 downto 0 do
+              acc <- `String arr.(i) :: acc
+            done;
+            `List acc
           in
           let json_zais arr =
-            `List
-              (Array.to_list (Array.map (fun n -> `Int (Nuclide_id.to_int n.zai)) arr))
+            let mutable acc = [] in
+            for i = Array.length arr - 1 downto 0 do
+              acc <- `Int (Nuclide_id.to_int arr.(i).zai) :: acc
+            done;
+            `List acc
           in
           let schema_ver =
             if Array.length b.covariances > 0

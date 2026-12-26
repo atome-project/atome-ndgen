@@ -70,6 +70,7 @@ type region_macro_state =
   ; ss_worst_rel_change : float (** largest last relative [sigma0] change among them *)
   }
 
+(** Converged flux/current spectra and Bondarenko macroscopic state for one region. *)
 type region_spectrum_data =
   { reg_id : string
   ; temp_k : float
@@ -105,11 +106,14 @@ val colorset_channel_current
   -> neighbours:(float * float array * float array) list
   -> float array
 
+(** Resolves canonical reaction and self-shielding row indices in [bundle.meta], prefixing
+    error diagnostics with [fn_name]. *)
 val resolve_rx_indices
   :  fn_name:string
   -> bundle
   -> (rx_indices, Atome_error.Collapse.t) result
 
+(** Precomputes the [(sqrt(T), ln(sigma0))] Bondarenko interpolation grid for [bundle]. *)
 val build_ss_grid : bundle -> ss_grid
 
 (** Solves per-nuclide Bondarenko background cross sections [sigma0_{k,g}] and

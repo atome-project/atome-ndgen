@@ -134,13 +134,24 @@ let build_ss_grid (b : bundle) : ss_grid =
   let sqrt_t =
     Array.init n_t (fun i -> Float.sqrt (Units.to_float b.meta.temperature_grid_k.(i)))
   in
-  let s0_pairs =
+  let ln_s0_asc =
     Array.init n_s0 (fun i ->
-      Float.log (Float.max 1e-12 (Units.to_float b.meta.sigma0_grid_b.(i))), i)
+      Float.log (Float.max 1e-12 (Units.to_float b.meta.sigma0_grid_b.(i))))
   in
-  Array.sort (fun (a, _) (c, _) -> Float.compare a c) s0_pairs;
-  let ln_s0_asc = Array.map fst s0_pairs in
-  let s0_orig_idx = Array.map snd s0_pairs in
+  let s0_orig_idx = Array.init n_s0 (fun i -> i) in
+  (* Insertion sort ascending — zero tuple allocations. *)
+  for i = 1 to n_s0 - 1 do
+    let kv = ln_s0_asc.(i) in
+    let ki = s0_orig_idx.(i) in
+    let mutable j = i - 1 in
+    while j >= 0 && ln_s0_asc.(j) > kv do
+      ln_s0_asc.(j + 1) <- ln_s0_asc.(j);
+      s0_orig_idx.(j + 1) <- s0_orig_idx.(j);
+      j <- j - 1
+    done;
+    ln_s0_asc.(j + 1) <- kv;
+    s0_orig_idx.(j + 1) <- ki
+  done;
   let s0_top = if n_s0 > 0 then Float.exp ln_s0_asc.(n_s0 - 1) else 1.0e10 in
   { n_rx_ss; n_t; n_s0; sqrt_t; ln_s0_asc; s0_orig_idx; s0_top }
 ;;
@@ -249,19 +260,27 @@ let[@inline] [@zero_alloc] interp_f_bracket
 ;;
 
 let select_active_mixture (nuclides : nuclide_data array) (mixture : (int * float) list) =
-  let mix_tbl = Hashtbl.create 32 in
-  List.iter (fun (z, d) -> if d > 0.0 then Hashtbl.replace mix_tbl z d) mixture;
-  let matched =
-    Array.to_list nuclides
-    |> List.filter_map (fun nuc ->
-      let z = Nuclide_id.to_int nuc.zai in
-      match Hashtbl.find_opt mix_tbl z with
-      | Some d -> Some (nuc, d)
-      | None -> None)
-  in
-  if matched <> []
-  then Array.of_list matched
-  else Array.map (fun nuc -> nuc, 1.0) nuclides
+  let n_all = Array.length nuclides in
+  if n_all = 0
+  then [||]
+  else (
+    let mix_tbl = Hashtbl.create 32 in
+    List.iter (fun (z, d) -> if d > 0.0 then Hashtbl.replace mix_tbl z d) mixture;
+    let mutable cnt = 0 in
+    let out = Array.make n_all (nuclides.(0), 0.0) in
+    for i = 0 to n_all - 1 do
+      let nuc = nuclides.(i) in
+      match Hashtbl.find_opt mix_tbl (Nuclide_id.to_int nuc.zai) with
+      | Some d ->
+        out.(cnt) <- nuc, d;
+        cnt <- cnt + 1
+      | None -> ()
+    done;
+    if cnt = n_all
+    then out
+    else if cnt > 0
+    then Array.sub out 0 cnt
+    else Array.map (fun nuc -> nuc, 1.0) nuclides)
 ;;
 
 (** Solves the Bondarenko background cross section [sigma0_{k,g}] per nuclide in a
@@ -337,7 +356,7 @@ let solve_bondarenko_mixture_opt
   let s0_next = Array.make n_mix grid.s0_top in
   let contrib = Array.make n_mix 0.0 in
   let use_sg = subgroup_mutual >= 2 && ng >= 100 in
-  let s0_asc_b = Array.map Float.exp grid.ln_s0_asc in
+  let s0_asc_b = if use_sg then Array.map Float.exp grid.ln_s0_asc else [||] in
   let rx_ss_opts =
     [| rx.idx_ss_t; rx.idx_ss_c; rx.idx_ss_f; rx.idx_ss_el; rx.idx_ss_p1 |]
   in

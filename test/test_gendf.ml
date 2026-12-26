@@ -165,7 +165,7 @@ let test_gendf_parse_collapse_and_pipeline () =
      | Error err -> Alcotest.fail (Atome_error.App.to_string err)
      | Ok cfg ->
        let tmp_dir =
-         Filename.concat (Filename.get_temp_dir_name ()) "atome_service_a_pipeline_e2e"
+         Filename.concat (Filename.get_temp_dir_name ()) "atome_ndgen_pipeline_e2e"
        in
        Test_support.cleanup_bundle_dir tmp_dir;
        (match Atome_bundle.Pipeline.build_bundle ~out_dir:tmp_dir cfg with
@@ -186,9 +186,7 @@ let test_gendf_parse_collapse_and_pipeline () =
           (* Provenance hash is path-independent and includes sph_json + config *)
           let cfg_copy = { cfg with sph_json = None } in
           let tmp_dir2 =
-            Filename.concat
-              (Filename.get_temp_dir_name ())
-              "atome_service_a_pipeline_e2e_2"
+            Filename.concat (Filename.get_temp_dir_name ()) "atome_ndgen_pipeline_e2e_2"
           in
           Test_support.cleanup_bundle_dir tmp_dir2;
           (match Atome_bundle.Pipeline.build_bundle ~out_dir:tmp_dir2 cfg_copy with

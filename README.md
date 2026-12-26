@@ -20,11 +20,27 @@ opam install --yes . --deps-only --with-test --with-dev-setup
 
 ---
 
-## Verified Baseline (`0.1.0` / `M10`)
+## Verified Baseline (`0.1.0` / `M10` + Offline Native Stack)
 
-- **Tests:** **`74/74` passing** (`make test`, including `load_config_region_mixtures`, `load_config_negative_errors`, arbitrary-byte `Endf_record` fuzzing, Bondarenko PCHIP/PAV, `ERRORR` PSD clipping, and HDF5 round-trips).
-- **Formatting:** clean under `dune build @fmt` (`make fmt-check`).
-- **Safety:** phantom-typed physical units and directed energy-group indexing checked at compile time.
+- **Tests:** **`116/116` passing** (`make test`, covering offline native `RECONR`/`BROADR`/`PURR`/`MF=1,4,5,6`/`GROUPR`/`ERRORR_native`, `zero_alloc_unboxed_kernels` verifying 0 minor-word allocations in unboxed hot kernels, thermal `MF=7`/`THERMR`/`HEATR`/`GAMINR`, `180`-nuclide burnup inventory & GLLS posterior covariance, `Schema 3.0.0-ce` HDF5 round-trip, `build-ce`/`build-native-mg`, `Endf_record` fuzzing, Bondarenko PCHIP/PAV, `ERRORR` PSD clipping, and `Schema 2.0.0` round-trips).
+- **Layer 1 Proofs (`ND-5`):** **`21/21` headline theorems (`217 Qed.`)** across `7` Rocq theory files (`1` closed, `20` stdlib-classical, `0` disallowed axioms; isolated `atome-rocq` switch).
+- **Formatting:** clean under `dune build @fmt` (`make fmt-check`) and `clang-format` (`lib/atome_bundle/hdf5_stubs.c`).
+- **Safety:** phantom-typed physical units, directed energy-group indexing, `@@ portable` domain isolation, and `[@zero_alloc]` / `[@zero_alloc strict]` hot-path contracts checked at compile time.
+
+---
+
+## OxCaml `5.4.0+ox` Memory & Concurrency Architecture
+
+For engineers familiar with OCaml or Rust/C++ systems programming, `atome-ndgen` relies on a focused set of OxCaml `5.4.0+ox` features to achieve C-like hot loops without abandoning memory safety:
+
+- **Unboxed primitives & tuples (`float#`, `int64_u`, `#(...)`):** Inner numeric kernels (`Purr` `SplitMix64`/Voigt quadrature, `Broadr` `SIGMA1` Gaussian moments `H_0..H_4`, `Reconr` linear lookup, `Mf4_angle` Legendre recurrence, `Mf7_thermal` `S(alpha,beta)`, `Subgroup` PCHIP brackets, `Core_spectrum` 3D face currents, `Endf_record` Clinger float parser) keep intermediate scalars and multi-return values in CPU registers rather than 16-byte heap boxes.
+- **Compiler-checked allocation barriers (`[@zero_alloc]`, `[@zero_alloc strict]`):** Hot predicates, binary searches, in-place linear solvers, and unboxed kernels carry compiler-verified zero-allocation attributes (with `strict` forbidding allocation even on cold/exception paths, e.g. `Nuclide_id.make_or_null`, `Escape_xs.mean_chord_annular_u`, `Atome_log.would_log`).
+- **Stack/register loop accumulators (`let mutable`, `or_null`):** Local `let mutable` variables replace heap-allocated `ref` cells in inner loops, and unboxed `or_null` (`This`/`Null`) avoids `option` heap blocks on hot lookup paths (`Checks.find_index_null`, `Nuclide_id.make_or_null`).
+- **Zero-cost phantom-unit coercions (`Atome_units.Units.*_array`):** `Units.qty` is a private `float`, so `%identity` scalar/array coercions attach compile-time physical units (`barn`, `cm_inv`, `ev`, `kelvin`, `s_inv`, `atom_per_b_cm`) with zero allocation or copying while preserving flat `Double_array_tag` storage.
+- **Data-race-free domain parallelism (`@@ portable`, `iarray`, `Capsule`):** Libraries compile with `@@ portable` and immutable `iarray` lookup tables so `Par.map` / `Par.map_with_main` fan out across OCaml 5 domains deterministically with no shared mutable state; `Atome_log` synchronizes sinks via OxCaml `Capsule` and rejects global loggers at compile time.
+- **C-FFI staging & deterministic HDF5 (`lib/atome_bundle/hdf5_stubs.c`):** Small writes (`<= ATOME_H5_STACK_ELEMS = 64`) stage on the C stack to avoid `malloc`/`free` churn, blocking `H5*` calls run under a single mutex strictly *outside* the OCaml runtime lock (`caml_release_runtime_system`) to prevent GC lock-order deadlocks, and `untimed_create_plist` disables HDF5 timestamps for byte-identical SHA-256 seals across macOS and Linux.
+
+See [`doc/ARCHITECTURE-GUIDE.md`](doc/ARCHITECTURE-GUIDE.md) for diagrams of the proof stack, compiler pipeline, dual-switch isolation (`OPAM_SWITCH` vs `ROCQ_SWITCH=atome-rocq`), and CI gate.
 
 ---
 
@@ -33,8 +49,9 @@ opam install --yes . --deps-only --with-test --with-dev-setup
 ```bash
 make check-all   # Run fmt-check, bash syntax checks, build, test, and version check
 make build       # Release build (dune build --profile release)
-make test        # Run all 74 OxCaml tests
+make test        # Run all 116 OxCaml + QCheck tests
 make fmt-check   # Check ocamlformat compliance
+make check-rocq-all  # Build Rocq proofs and run style/strict-axiom/assumptions/switch/bridge audits
 # Pass OPAM_SWITCH=/path/to/switch if using an external 5.4.0+ox switch
 ```
 
@@ -46,20 +63,29 @@ make fmt-check   # Check ocamlformat compliance
 | :--- | :--- |
 | `lib/` | OxCaml libraries (`atome_units`, `atome_endf`, `atome_bundle`, `atome_log`, `atome_error`) |
 | `bin/` | Standalone compiler CLI (`main.exe`) |
-| `test/` | `74` unit, property (`QCheck`), and HDF5 validation tests |
-| `scripts/` | `JEFF-3.3` retrieval/collapse pipeline and `NJOY2016` parity helpers |
-| `.github/workflows/` | GitHub Actions CI (`ci.yml` on `OxCaml 5.4.0+ox`) |
-| `Makefile` | Root `help`, `build`, `test`, `fmt`, `fmt-check`, and `check-all` targets |
+| `test/` | `116` unit, property (`QCheck`), zero-alloc, and HDF5 validation tests |
+| `rocq/` | Out-of-tree Dune Rocq Layer 1 proofs (`AtomeNdgen`, `7` files, `217 Qed.`, isolated `atome-rocq` switch) |
+| `scripts/` | `JEFF-3.3` pipeline, `NJOY2016` parity, Rocq & bridge-map audit helpers |
+| `.github/workflows/` | GitHub Actions CI (`ci.yml`: `OxCaml 5.4.0+ox` + `rocq-replay` → `ci-gate`) |
+| `Makefile` | Root `build`, `test`, `fmt`, `rocq`, audit, and `check-all` targets |
 | `CHANGELOG.md` | Version history and release map (`0.1.0` = `M10` to `1.0.0` = `M35`) |
 
 ---
 
 ## Documentation
 
-- [**Overview (`doc/OVERVIEW.md`)**](doc/OVERVIEW.md) — Directory structure and bundle contract with `atome-nuclear`.
+- [**`NJOY2016` Replacement MVP Spec (`doc/NJOY-MVP-SPEC.md`)**](doc/NJOY-MVP-SPEC.md) — Functional spec, `Schema 3.x-CE` contract, and module map.
+- [**Implementation TODO (`doc/TODO.md`)**](doc/TODO.md) — Checkboxed plan starting with offline `ND-1a`.
+- [**Overview (`doc/OVERVIEW.md`)**](doc/OVERVIEW.md) — Directory structure and bundle contract with `atome-nuclear` / `atome-mc`.
+- [**Proof Layers (`doc/PROOF-LAYERS.md`)**](doc/PROOF-LAYERS.md) — Layer 1 Rocq, Layer 2 OxCaml/`QCheck`, and Layer 3 C-FFI/oracle obligations.
+- [**Bridge Map (`doc/BRIDGE-MAP.md`)**](doc/BRIDGE-MAP.md) — Machine-checked `35`-row (`21/21` Rocq) theorem/contract-to-artifact map.
+- [**TCB Boundaries (`doc/TCB-BOUNDARIES.md`)**](doc/TCB-BOUNDARIES.md) — Trust matrix, non-goals, mandatory caveats, and threat model.
+- [**Testing & Promotion (`doc/TESTING-AND-PROMOTION.md`)**](doc/TESTING-AND-PROMOTION.md) — Six verification gates and live status.
+- [**Architecture Guide (`doc/ARCHITECTURE-GUIDE.md`)**](doc/ARCHITECTURE-GUIDE.md) — Vertical diagrams of proof stack, pipeline, switch isolation, and CI.
 - [**Done Milestones (`doc/DONE-MILESTONES.md`)**](doc/DONE-MILESTONES.md) — Completed work through `M10` (`v0.1.0`).
 - [**Roadmap (`doc/ROADMAP.md`)**](doc/ROADMAP.md) — Staged plan from `M11` to `M35` to retire `NJOY2016` from production.
 - [**Validation Thresholds (`doc/ROADMAP-VALIDATION-THRESHOLDS.md`)**](doc/ROADMAP-VALIDATION-THRESHOLDS.md) — Exact accuracy and reproducibility targets.
+- [**Security Policy (`SECURITY.md`)**](SECURITY.md) — Private disclosure and safety posture.
 - [**Changelog (`CHANGELOG.md`)**](CHANGELOG.md) — Release history and version map.
 
 ---

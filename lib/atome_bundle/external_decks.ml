@@ -129,7 +129,7 @@ let groupr_deck_buffer
   Buffer.add_string
     buf
     (Printf.sprintf
-       " 'Processed by Atome Service A (NJOY2016%s)'/\n"
+       " 'Processed by atome-ndgen (NJOY2016%s)'/\n"
        (if ign = 20 then " ECCO-1968" else ""));
   Buffer.add_string buf " 0 /\n";
   Buffer.add_string buf "broadr\n -21 -22 -23 /\n";

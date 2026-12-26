@@ -171,7 +171,7 @@ let emit_errorr_deck ~log za_s mat_s out_file mfcovs_s =
          out_file)
   | _ ->
     Printf.eprintf
-      "usage: atome_service_a emit-njoy-errorr-deck <za> <mat> <out_file> [33,31,35]\n";
+      "usage: atome-ndgen emit-njoy-errorr-deck <za> <mat> <out_file> [33,31,35]\n";
     exit 2
 ;;
 
@@ -283,7 +283,7 @@ let collapse_bundle_dir
          ~rr_preserve
          ~subgroup_mutual
          ?core_map:core_map_data
-         ~target_bounds_ev:(Array.map Atome_units.Units.ev Synthetic.ecco33_bounds_ev)
+         ~target_bounds_ev:(Atome_units.Units.ev_array Synthetic.ecco33_bounds_ev)
          ~region_mixtures
          ~branches
          b
@@ -460,8 +460,8 @@ let run_sph_vw ~log ?norm_region ref_h5 tally_id_s hom_h5 regs_csv n_groups_s ou
            | None -> Printf.printf "wrote volume-weighted SPH factors to %s\n" out_json)))
   | _ ->
     Printf.eprintf
-      "usage: atome_service_a sph-vw-from-openmc <ref.h5> <tally_id> <hom.h5> \
-       <reg1,reg2> <G> <out.json> [--norm-region <reg>]\n";
+      "usage: atome-ndgen sph-vw-from-openmc <ref.h5> <tally_id> <hom.h5> <reg1,reg2> \
+       <G> <out.json> [--norm-region <reg>]\n";
     exit 2
 ;;
 
@@ -482,7 +482,203 @@ let run () =
   in
   let log = Atome_log.create ~min_level ~sink () in
   match args with
-  | [ _; "version" ] -> Printf.printf "atome_service_a %s\n" Atome_endf.version
+  | [ _; "version" ] -> Printf.printf "atome-ndgen %s\n" Atome_endf.version
+  | [ _; "reconr-check" ] ->
+    (* Offline resolved-resonance self-test: combined MF=2 (SLBW + MLBW) + MF=3
+       reconstruction, adaptive linearization, exact <= 1e-12 channel closure, and
+       non-negativity. *)
+    let module R = Atome_endf.Reconr in
+    let module M = Atome_endf.Mf2_resonance in
+    let module T = Atome_endf.Endf_tab in
+    let module X = Atome_endf.Mf3_xs in
+    let zai =
+      match Atome_units.Nuclide_id.make ~z:92 ~a:238 ~isomer:0 with
+      | Ok z -> z
+      | Error e ->
+        Printf.eprintf
+          "reconr-check: invalid nuclide: %s\n"
+          (Atome_error.Nuclide_id.to_string e);
+        exit 1
+    in
+    let mk_mf3_bg () : X.mf3_section =
+      let tab : T.tab1 =
+        { c1 = 0.0
+        ; c2 = 0.0
+        ; l1 = 0
+        ; l2 = 0
+        ; regions = [| { T.nbt = 2; law = T.Lin_lin } |]
+        ; x = [| 1.0; 100.0 |]
+        ; y = [| 0.5; 0.5 |]
+        }
+      in
+      { X.mt = 2
+      ; qm_ev = Atome_units.Units.ev 0.0
+      ; qi_ev = Atome_units.Units.ev 0.0
+      ; lr = 0
+      ; table = tab
+      }
+    in
+    let mk_res er gn gg : M.bw_resonance =
+      { M.er_ev = Atome_units.Units.ev er
+      ; aj = 0.5
+      ; gt_ev = gn +. gg
+      ; gn_ev = gn
+      ; gg_ev = gg
+      ; gf_ev = 0.0
+      }
+    in
+    let mk_section formalism resonances : M.mf2_section =
+      let lw : M.l_wave =
+        { l = 0
+        ; awri = 238.0
+        ; qx_ev = 0.0
+        ; apl_1e12cm = 0.0
+        ; resonances_bw = resonances
+        ; resonances_rm = [||]
+        }
+      in
+      let rr : M.resolved_range =
+        { e_lo_ev = Atome_units.Units.ev 1.0
+        ; e_hi_ev = Atome_units.Units.ev 100.0
+        ; formalism
+        ; naps = 0
+        ; spin = 0.0
+        ; ap_1e12cm = 0.94
+        ; l_waves = [| lw |]
+        ; rml = None
+        }
+      in
+      { zai; awr = 238.0; abn = 1.0; resolved = [| rr |]; unresolved = [||] }
+    in
+    let slbw_sec = mk_section M.Slbw [| mk_res 6.67 1.5e-3 23.0e-3 |] in
+    let mlbw_sec =
+      mk_section M.Mlbw [| mk_res 6.67 1.5e-3 23.0e-3; mk_res 20.87 10.2e-3 22.8e-3 |]
+    in
+    let cfg = Atome_endf.Njoy_pipeline.default_reconr_config in
+    let mf3 = [ mk_mf3_bg () ] in
+    (match
+       ( R.reconstruct_resolved ~mf2:(Some slbw_sec) ~mf3 ~cfg
+       , R.reconstruct_resolved ~mf2:(Some mlbw_sec) ~mf3 ~cfg )
+     with
+     | Error err, _ | _, Error err ->
+       Printf.eprintf
+         "reconr-check: reconstruction failed: %s\n"
+         (Atome_error.Reconr.to_string err);
+       exit 1
+     | Ok slbw_res, Ok mlbw_res ->
+       let slbw_k = Array.length slbw_res.total.grid.energies_ev in
+       let mlbw_k = Array.length mlbw_res.total.grid.energies_ev in
+       if slbw_res.total.max_rel_error > cfg.err || mlbw_res.total.max_rel_error > cfg.err
+       then (
+         Printf.eprintf
+           "reconr-check: max_rel_error exceeded tolerance %.3e (slbw=%.3e mlbw=%.3e)\n"
+           cfg.err
+           slbw_res.total.max_rel_error
+           mlbw_res.total.max_rel_error;
+         exit 1);
+       Printf.printf
+         "reconr-check: OK (SLBW %d knots/%d splits, MLBW %d knots/%d splits, closure <= \
+          1e-12 verified, non-negative)\n"
+         slbw_k
+         slbw_res.total.n_intervals_split
+         mlbw_k
+         mlbw_res.total.n_intervals_split)
+  | [ _; "build-ce"; cfg_path; out_dir ] ->
+    (match Native_pipeline.build_ce_from_json ~log ~cfg_path ~out_dir with
+     | Ok sha ->
+       Printf.printf "wrote Schema 3.0.0-ce bundle to %s (bundle_sha256=%s)\n" out_dir sha
+     | Error err ->
+       [%log.t.error
+         log
+           "build-ce failed"
+           (cfg_path : string)
+           (out_dir : string)
+           ~error:(Atome_error.App.to_string err : string)];
+       exit 1)
+  | [ _; "build-native-mg"; cfg_path; out_dir ] ->
+    (match Native_pipeline.build_native_mg_from_json ~log ~cfg_path ~out_dir with
+     | Ok sha ->
+       Printf.printf
+         "wrote native Schema 2.0.0 bundle to %s (bundle_sha256=%s)\n"
+         out_dir
+         sha
+     | Error err ->
+       [%log.t.error
+         log
+           "build-native-mg failed"
+           (cfg_path : string)
+           (out_dir : string)
+           ~error:(Atome_error.App.to_string err : string)];
+       exit 1)
+  | [ _; "inventory-info" ] ->
+    let module B = Burnup_inventory in
+    let total = List.length B.catalog in
+    let ascending = B.is_strictly_ascending_unique B.catalog in
+    Printf.printf
+      "burnup inventory: %d nuclides (strictly_ascending_unique=%b)\n"
+      total
+      ascending;
+    Printf.printf
+      "  actinides=%d fission_products=%d structural=%d coolant=%d absorber=%d \
+       moderator=%d\n"
+      (B.count_by_category B.Actinide)
+      (B.count_by_category B.Fission_product)
+      (B.count_by_category B.Structural)
+      (B.count_by_category B.Coolant)
+      (B.count_by_category B.Absorber)
+      (B.count_by_category B.Moderator);
+    Printf.printf
+      "  libraries=%s\n"
+      (String.concat "," (List.map B.library_slug B.all_libraries));
+    Printf.printf
+      "  grids=%s\n"
+      (String.concat
+         ","
+         (List.map
+            (fun g -> String.lowercase_ascii (B.energy_grid_name g))
+            B.all_energy_grids))
+  | [ _; "emit-multilib-config"; lib_s; grid_s; out_json ] ->
+    let module B = Burnup_inventory in
+    let lib_opt =
+      match String.lowercase_ascii lib_s with
+      | "jeff33" | "jeff-3.3" -> Some B.Jeff33
+      | "jeff40" | "jeff-4.0" -> Some B.Jeff40
+      | "endfb81" | "endf/b-viii.1" -> Some B.Endfb81
+      | "jendl5" | "jendl-5" -> Some B.Jendl5
+      | _ -> None
+    in
+    let grid_opt =
+      match String.lowercase_ascii grid_s with
+      | "ecco33" | "ecco-33" -> Some B.Ecco33
+      | "ecco1968" | "ecco-1968" -> Some B.Ecco1968
+      | "xmas172" | "xmas-172" -> Some B.Xmas172
+      | "shem361" | "shem-361" -> Some B.Shem361
+      | _ -> None
+    in
+    (match lib_opt, grid_opt with
+     | Some library, Some energy_grid ->
+       let spec = B.default_config_spec ~energy_grid library in
+       (match B.emit_config_json spec with
+        | Ok json ->
+          Writer.write_file_string out_json json;
+          Printf.printf
+            "wrote %s %s (%d nuclides, schema %s) config to %s\n"
+            (B.library_id library)
+            (B.energy_grid_name energy_grid)
+            (List.length spec.nuclides)
+            (B.schema_version_string spec.schema)
+            out_json
+        | Error err ->
+          [%log.t.error
+            log
+              "emit-multilib-config failed"
+              ~error:(Atome_error.Pipeline.to_string err : string)];
+          exit 1)
+     | _ ->
+       Printf.eprintf
+         "usage: atome-ndgen emit-multilib-config <jeff33|jeff40|endfb81|jendl5> \
+          <ecco33|ecco1968|xmas172|shem361> <out.json>\n";
+       exit 2)
   | [ _; "emit-synthetic-2g"; out_dir ] ->
     emit_and_report ~log out_dir "synthetic-2g" (Synthetic.make_two_group_analytic ())
   | [ _; "emit-synthetic-ecco33"; out_dir ] ->
@@ -495,10 +691,9 @@ let run () =
     (match parse_collapse_flags flags with
      | None ->
        Printf.eprintf
-         "usage: atome_service_a collapse-bundle <in_dir> <out_dir> \
-          [--no-channel-streaming] [--channel-colorset] [--void-mox] [--fuel-temp <K>] \
-          [--branches] [--pchip-s0] [--linear-s0] [--rr-preserve] [--subgroup-mutual \
-          <0|2|3>] [--core-map <json>]\n";
+         "usage: atome-ndgen collapse-bundle <in_dir> <out_dir> [--no-channel-streaming] \
+          [--channel-colorset] [--void-mox] [--fuel-temp <K>] [--branches] [--pchip-s0] \
+          [--linear-s0] [--rr-preserve] [--subgroup-mutual <0|2|3>] [--core-map <json>]\n";
        exit 2
      | Some f ->
        let region_mixtures, state_tag =
@@ -582,8 +777,8 @@ let run () =
            | Ok () -> Printf.printf "wrote SPH factors to %s\n" out_json))
      | _ ->
        Printf.eprintf
-         "usage: atome_service_a sph-from-openmc <ref.h5> <tally_id> <hom.h5> \
-          <reg1,reg2> <v1,v2> <G> <out.json>\n";
+         "usage: atome-ndgen sph-from-openmc <ref.h5> <tally_id> <hom.h5> <reg1,reg2> \
+          <v1,v2> <G> <out.json>\n";
        exit 2)
   | [ _
     ; "sph-vw-from-openmc"
@@ -621,7 +816,7 @@ let run () =
        Writer.write_file_string out_file deck;
        Printf.printf "wrote NJOY2016 deck to %s\n" out_file
      | _ ->
-       Printf.eprintf "usage: atome_service_a emit-njoy-deck <za> <mat> <out_file>\n";
+       Printf.eprintf "usage: atome-ndgen emit-njoy-deck <za> <mat> <out_file>\n";
        exit 2)
   | [ _; "emit-njoy-ecco1968-deck"; za_s; mat_s; out_file ] ->
     (match int_of_string_opt za_s, int_of_string_opt mat_s with
@@ -637,8 +832,7 @@ let run () =
        Writer.write_file_string out_file deck;
        Printf.printf "wrote NJOY2016 ECCO-1968 deck to %s\n" out_file
      | _ ->
-       Printf.eprintf
-         "usage: atome_service_a emit-njoy-ecco1968-deck <za> <mat> <out_file>\n";
+       Printf.eprintf "usage: atome-ndgen emit-njoy-ecco1968-deck <za> <mat> <out_file>\n";
        exit 2)
   | [ _; "emit-njoy-errorr-deck"; za_s; mat_s; out_file ] ->
     emit_errorr_deck ~log za_s mat_s out_file "33,31,35"
@@ -746,7 +940,7 @@ let run () =
              Printf.printf "wrote pin form factors (%d pins) to %s\n" n_pins out_json))
      | _ ->
        Printf.eprintf
-         "usage: atome_service_a pin-recon-from-openmc <statepoint.h5> <tally_id> \
+         "usage: atome-ndgen pin-recon-from-openmc <statepoint.h5> <tally_id> \
           <region_id> <n_pins> <out.json>\n";
        exit 2)
   | [ _; "atg-analyze-bundle"; bundle_dir ] ->
@@ -779,11 +973,14 @@ let run () =
          out_csv)
   | _ ->
     Printf.eprintf
-      "usage: atome_service_a [--log-level <debug|info|warn|error|off>] [--log-format \
+      "usage: atome-ndgen [--log-level <debug|info|warn|error|off>] [--log-format \
        <text|sexp>] (or ATOME_LOG=warn,sexp / ATOME_LOG=level=warn,format=sexp; flags \
-       win; default info,text on stderr) <version | emit-synthetic-2g <dir> | \
-       emit-synthetic-ecco33 <dir> | emit-synthetic-b10 <dir> | emit-synthetic-spx-v15 \
-       <dir> | build-from-endf <cfg.json> <dir> | collapse-bundle <in_dir> <out_dir> \
+       win; default info,text on stderr) <version | reconr-check | emit-synthetic-2g \
+       <dir> | emit-synthetic-ecco33 <dir> | emit-synthetic-b10 <dir> | \
+       emit-synthetic-spx-v15 <dir> | build-from-endf <cfg.json> <dir> | build-ce \
+       <cfg.json> <dir> | build-native-mg <cfg.json> <dir> | inventory-info | \
+       emit-multilib-config <jeff33|jeff40|endfb81|jendl5> \
+       <ecco33|ecco1968|xmas172|shem361> <out.json> | collapse-bundle <in_dir> <out_dir> \
        [--no-channel-streaming] [--channel-colorset] [--pchip-s0] [--linear-s0] \
        [--rr-preserve] [--subgroup-mutual <0|2|3>] [--void-mox] [--fuel-temp <K>] \
        [--branches] [--core-map <json>] | attach-covariances <base_dir> <cov_dir> \

@@ -25,8 +25,16 @@ val all_nonneg_finite : float array -> bool
 val all_in_range : float array -> lo:float -> hi:float -> bool
 [@@zero_alloc]
 
+(** Unboxed maximum absolute value across [arr] (0.0 for an empty array). *)
+val max_abs_f64_u : float array -> float#
+[@@zero_alloc]
+
 (** Maximum absolute value across [arr] (0.0 for an empty array). *)
 val max_abs_f64 : float array -> float
+
+(** Unboxed left-to-right sum of all elements in [arr] (0.0 for an empty array). *)
+val sum_f64_u : float array -> float#
+[@@zero_alloc]
 
 (** True iff [needle] occurs as a substring of [haystack]. *)
 val contains_substring : haystack:string -> needle:string -> bool

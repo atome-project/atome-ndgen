@@ -383,7 +383,11 @@ let solve_multiregion_slowing_down_spectra
            and a colorset channel current reads its neighbours' fluxes on the common
            scale. Cache [hex_prism_escape] by pitch so all 5 single-assembly channels
            share one 96x96x96 geometry discretization instead of recomputing it 5x. *)
-        let phi_raw = Array.map Array.copy phi in
+        let phi_raw =
+          match channel_current with
+          | Colorset_first_flight when channel_streaming -> Array.map Array.copy phi
+          | _ -> [||]
+        in
         let prism_cache : (float, prism_escape) Hashtbl.t = Hashtbl.create 4 in
         let prism_of pitch_cm =
           match Hashtbl.find_opt prism_cache pitch_cm with
@@ -416,7 +420,7 @@ let solve_multiregion_slowing_down_spectra
         in
         let rec build_out i acc =
           if i >= r_cnt
-          then Ok (Array.of_list (List.rev acc))
+          then Ok acc
           else (
             let escape =
               match spx_channel_chord_cm regs.(i) with
@@ -434,17 +438,24 @@ let solve_multiregion_slowing_down_spectra
             with
             | Error _ as e -> e
             | Ok (phi_n, cur_n) ->
-              build_out
-                (i + 1)
-                ({ reg_id = regs.(i)
-                 ; temp_k = temps.(i)
-                 ; phi = phi_n
-                 ; cur = cur_n
-                 ; macro = macros.(i)
-                 }
-                 :: acc))
+              let item =
+                { reg_id = regs.(i)
+                ; temp_k = temps.(i)
+                ; phi = phi_n
+                ; cur = cur_n
+                ; macro = macros.(i)
+                }
+              in
+              let acc =
+                if i = 0
+                then Array.make r_cnt item
+                else (
+                  acc.(i) <- item;
+                  acc)
+              in
+              build_out (i + 1) acc)
         in
-        build_out 0 []))
+        build_out 0 [||]))
 ;;
 
 (* Fine-group whole-core spectra of a core loading *)
@@ -460,7 +471,7 @@ let core_region_data ~rx ~i_del ~g_fine ~escape mr ~(phi : float array)
   let chi = Array.make g_fine 0.0 in
   let wf_src = Array.make g_fine 0.0 in
   let p = region_fission_source ~rx ~i_del ~g_fine ~wf_src mr ~phi ~into:chi in
-  let chi_sum = Array.fold_left ( +. ) 0.0 chi in
+  let chi_sum = F.to_float (Checks.sum_f64_u chi) in
   if p > 0.0 && chi_sum > 0.0
   then
     for g = 0 to g_fine - 1 do
@@ -470,39 +481,54 @@ let core_region_data ~rx ~i_del ~g_fine ~escape mr ~(phi : float array)
   let acc = Array.make g_fine 0.0 in
   let seen = Array.make g_fine false in
   let ptr = Array.make (g_fine + 1) 0 in
-  let src_l = ref [] in
-  let val_l = ref [] in
-  let cnt = ref 0 in
+  let touched_buf = Array.make g_fine 0 in
+  let mutable src_cap = max 64 (g_fine * 4) in
+  let mutable src_buf = Array.make src_cap 0 in
+  let mutable val_buf = Array.make src_cap 0.0 in
+  let mutable cnt = 0 in
+  let n_act = Array.length mr.active in
   for dst = 0 to g_fine - 1 do
-    let touched = ref [] in
-    Array.iteri
-      (fun k ((nuc : nuclide_data), nk) ->
-        if Array.length nuc.scatter_l > 0
-        then (
-          let s0 = nuc.scatter_l.(0) in
-          for idx = s0.indptr.(dst) to s0.indptr.(dst + 1) - 1 do
-            let src = s0.indices.(idx) in
-            if src <> dst
+    let mutable n_touch = 0 in
+    for k = 0 to n_act - 1 do
+      let (nuc : nuclide_data), nk = mr.active.(k) in
+      if Array.length nuc.scatter_l > 0
+      then (
+        let s0 = nuc.scatter_l.(0) in
+        for idx = s0.indptr.(dst) to s0.indptr.(dst + 1) - 1 do
+          let src = s0.indices.(idx) in
+          if src <> dst
+          then (
+            acc.(src)
+            <- acc.(src) +. (nk *. mr.fel_table.((k * g_fine) + src) *. s0.values.(idx));
+            if not seen.(src)
             then (
-              acc.(src)
-              <- acc.(src) +. (nk *. mr.fel_table.((k * g_fine) + src) *. s0.values.(idx));
-              if not seen.(src)
-              then (
-                seen.(src) <- true;
-                touched := src :: !touched))
-          done))
-      mr.active;
-    List.iter
-      (fun src ->
-        if acc.(src) <> 0.0
+              seen.(src) <- true;
+              touched_buf.(n_touch) <- src;
+              n_touch <- n_touch + 1))
+        done)
+    done;
+    for t = 0 to n_touch - 1 do
+      let src = touched_buf.(t) in
+      let v = acc.(src) in
+      if v <> 0.0
+      then (
+        if cnt = src_cap
         then (
-          src_l := src :: !src_l;
-          val_l := acc.(src) :: !val_l;
-          incr cnt);
-        acc.(src) <- 0.0;
-        seen.(src) <- false)
-      (List.rev !touched);
-    ptr.(dst + 1) <- !cnt
+          let ncap = src_cap * 2 in
+          let ns = Array.make ncap 0 in
+          let nv = Array.make ncap 0.0 in
+          Array.blit src_buf 0 ns 0 cnt;
+          Array.blit val_buf 0 nv 0 cnt;
+          src_buf <- ns;
+          val_buf <- nv;
+          src_cap <- ncap);
+        src_buf.(cnt) <- src;
+        val_buf.(cnt) <- v;
+        cnt <- cnt + 1);
+      acc.(src) <- 0.0;
+      seen.(src) <- false
+    done;
+    ptr.(dst + 1) <- cnt
   done;
   { sig_rem =
       Array.init g_fine (fun g -> Float.max 1e-12 (mr.mac_t.(g) -. mr.mac_s0_diag.(g)))
@@ -512,8 +538,8 @@ let core_region_data ~rx ~i_del ~g_fine ~escape mr ~(phi : float array)
   ; nu_sig_f = Array.copy mr.mac_nuf
   ; chi
   ; scat_indptr = ptr
-  ; scat_src = Array.of_list (List.rev !src_l)
-  ; scat_val = Array.of_list (List.rev !val_l)
+  ; scat_src = Array.sub src_buf 0 cnt
+  ; scat_val = Array.sub val_buf 0 cnt
   }
 ;;
 

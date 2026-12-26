@@ -80,10 +80,11 @@ val zone_of_string : string -> zone option
     layers of the 20 cm lower plenum, [n_blanket] layers of the 30 cm lower blanket,
     [n_active] layers of the 100 cm active core, [n_blanket] layers of the 30 cm upper
     blanket, and [n_plenum] layers of the 20 cm upper plenum (default 18 layers totaling
-    200 cm, matching Service B's canonical axial grid), all rods withdrawn (absorber above
-    the active core, follower below), as Service B's [build_core_regions_3d]. [region]
-    maps a region name ([ic_mox], [scp_foll], ...) to its index ([neutron_guide] falls
-    back to [dimep_dil], as in Service B); [Error] names a missing one. *)
+    200 cm, matching [atome-nuclear]'s canonical axial grid), all rods withdrawn (absorber
+    above the active core, follower below), as in [atome-nuclear]'s
+    [build_core_regions_3d]. [region] maps a region name ([ic_mox], [scp_foll], ...) to
+    its index ([neutron_guide] falls back to [dimep_dil], matching [atome-nuclear]);
+    [Error] names a missing one. *)
 val spx_layout
   :  ?n_active:int
   -> ?n_blanket:int

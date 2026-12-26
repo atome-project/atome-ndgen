@@ -18,16 +18,19 @@ type yield_table =
 
 (* - functions section - *)
 
+(** Parses [MF=8/MT=target_mt] fission product yield tables from a card array. *)
 val parse_cards
   :  target_mt:int
   -> Endf_record.card array
   -> (yield_table list, Atome_error.Mf8_mt454_459.t) result
 
+(** Parses [MF=8/MT=target_mt] fission product yield tables from raw ENDF-6 ASCII text. *)
 val parse_string
   :  target_mt:int
   -> string
   -> (yield_table list, Atome_error.Mf8_mt454_459.t) result
 
+(** Reads and parses [MF=8/MT=target_mt] yield tables from an ENDF-6 file on disk. *)
 val parse_file
   :  target_mt:int
   -> string

@@ -324,8 +324,7 @@ let load_build_config_json ?(log = Atome_log.noop) path
     let target_bounds_ev =
       match U.member "target_bounds_ev" j with
       | `Null -> None
-      | v ->
-        Some (U.to_list v |> List.map U.to_float |> Array.of_list |> Array.map Units.ev)
+      | v -> Some (U.to_list v |> List.map U.to_float |> Array.of_list |> Units.ev_array)
     in
     let flux_spectrum = float_arr_opt "flux_spectrum" in
     let current_spectrum = float_arr_opt "current_spectrum" in
@@ -375,7 +374,7 @@ let load_build_config_json ?(log = Atome_log.noop) path
       | v -> U.to_float v
     in
     let delayed_lambda_s_inv =
-      Option.map (Array.map Units.s_inv) (float_arr_opt "delayed_lambda_s_inv")
+      Option.map Units.s_inv_array (float_arr_opt "delayed_lambda_s_inv")
     in
     Ok
       { library_id = U.member "library_id" j |> U.to_string

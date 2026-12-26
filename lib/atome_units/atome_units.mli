@@ -3,7 +3,12 @@
 (** Phantom-typed physical units, energy-group indices, and canonical nuclide IDs.
 
     Every value is [portable]: the OxCaml mode checker verifies that none captures shared
-    mutable state, so the parsers built on them may run on any domain. *)
+    mutable state, so the parsers and collapse pipelines built on them may run safely on
+    any parallel domain.
+
+    Runtime representation: ['u Units.qty] is defined privately as [float], and
+    [Group_idx.{src,dst}] / [Nuclide_id.t] are private [int]s, so all unit/index tags are
+    erased at compile time with zero heap boxing. *)
 
 (* - modules section - *)
 
@@ -27,15 +32,52 @@ module Units : sig
   external ev : float -> ev qty = "%identity"
   external s_inv : float -> s_inv qty = "%identity"
 
+  (* zero-cost array coercions *)
+
+  (** Zero-copy phantom-unit array coercions ([%identity]).
+
+      Because ['u qty] is privately [float], OCaml stores ['u qty array] identically to a
+      flat unboxed [float array] ([Double_array_tag]). These coercions attach or strip the
+      compile-time physical unit tag with zero allocation and zero element copying.
+      Aliasing caveat: the returned array shares backing storage with its input. *)
+  external barn_array : float array -> barn qty array = "%identity"
+
+  external float_array_of_barn : barn qty array -> float array = "%identity"
+  external cm_inv_array : float array -> cm_inv qty array = "%identity"
+  external float_array_of_cm_inv : cm_inv qty array -> float array = "%identity"
+  external atom_per_b_cm_array : float array -> atom_per_b_cm qty array = "%identity"
+
+  external float_array_of_atom_per_b_cm
+    :  atom_per_b_cm qty array
+    -> float array
+    = "%identity"
+
+  external kelvin_array : float array -> kelvin qty array = "%identity"
+  external float_array_of_kelvin : kelvin qty array -> float array = "%identity"
+  external ev_array : float array -> ev qty array = "%identity"
+  external float_array_of_ev : ev qty array -> float array = "%identity"
+  external s_inv_array : float array -> s_inv qty array = "%identity"
+  external float_array_of_s_inv : s_inv qty array -> float array = "%identity"
+  external to_float_array : 'u qty array -> float array = "%identity"
+
   (* functions *)
+
+  (** Strips the phantom unit tag with zero runtime overhead. *)
   external to_float : 'u qty -> float = "%identity"
+
+  (** Adds two quantities with identical physical units. *)
   val add : 'u qty -> 'u qty -> 'u qty
+
+  (** Subtracts two quantities with identical physical units. *)
   val sub : 'u qty -> 'u qty -> 'u qty
+
+  (** Multiplies a unit-tagged quantity by a dimensionless scalar factor. *)
   val scale : float -> 'u qty -> 'u qty
 
   (** Microscopic XS [barn] * number density [atom/b-cm] -> macroscopic XS [cm^-1]. *)
   val mul_density_xs : atom_per_b_cm qty -> barn qty -> cm_inv qty
 
+  (** Square root of a temperature [K] for Bondarenko [sqrt(T)] interpolation grids. *)
   val sqrt_kelvin : kelvin qty -> float
 end
 
@@ -61,7 +103,9 @@ module Nuclide_id : sig
 
   (* constructors *)
 
-  (** Zero-alloc fast check returning [Null] when bounds are violated. *)
+  (** Zero-alloc fast constructor returning OxCaml unboxed [t or_null] ([This id] or
+      [Null]) when bounds are violated, avoiding [option]/[result] heap allocation on hot
+      parsing paths. [[@@zero_alloc strict]] forbids allocation even on error exits. *)
   val make_or_null : z:int -> a:int -> isomer:int -> t or_null
   [@@zero_alloc strict]
 

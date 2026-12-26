@@ -9,13 +9,29 @@ The synchronized **`0.1.0`** git tag aligns with the `atome-core` and `atome-nuc
 | Version | Milestone | Status | Goal in `atome-ndgen` |
 | :--- | :--- | :--- | :--- |
 | **`0.1.0`** | **M10** | Ready for release | Standalone OxCaml repo, `JEFF-3.3` Schema `2.0.0` bundle, JSON `region_mixtures`, `74/74` tests passing |
-| **`0.2.0`** | **M11** | Planned | Coordinated package rename `atome_service_a` → `atome-ndgen` (in sync with `atome-results`) |
-| **`0.4.0`** | **M20** | Planned | Native OxCaml `errorr`, fine grids (`172`/`361`/`1968`), thermal `MF=7`, `Schema 2.1` |
-| **`0.6.0`** | **M25** | Planned | Native OxCaml `reconr`, `broadr`, `unresr`, and 150–300 burnup nuclides |
-| **`0.8.0`** | **M30** | Planned | Native `groupr` + `thermr` with zero Fortran/NJOY in production (`Schema 3.0`) |
-| **`1.0.0`** | **M35** | Planned | Automated multi-library CI builds (`JEFF-3.3`, `JEFF-4.0`, `ENDF/B-VIII.1`, `JENDL-5`) |
+| **`0.2.0`** | **M11** | Complete | Coordinated package rename `atome_service_a` → `atome-ndgen` (in sync with `atome-results`) |
+| **`0.4.0`** | **M20** | Offline complete | Native OxCaml `errorr`, fine grids (`172`/`361`/`1968`), thermal `MF=7`, `Schema 2.1` *(external parity pending)* |
+| **`0.6.0`** | **M25** | Offline complete | Native OxCaml `reconr`, `broadr`, `purr`/`unresr`, and 180-nuclide burnup inventory *(external parity pending)* |
+| **`0.8.0`** | **M30** | Offline complete | Native `groupr` + `thermr` + `heatr_gaminr` with zero Fortran/NJOY in production (`Schema 3.0`) *(external parity pending)* |
+| **`1.0.0`** | **M35** | Offline complete | Multi-library config CLI (`JEFF-3.3`, `JEFF-4.0`, `ENDF/B-VIII.1`, `JENDL-5`) & GLLS posterior covariance *(external library runs pending)* |
 
 Details and numeric pass/fail gates: [doc/ROADMAP.md](doc/ROADMAP.md) · [doc/ROADMAP-VALIDATION-THRESHOLDS.md](doc/ROADMAP-VALIDATION-THRESHOLDS.md).
+
+---
+
+## [Unreleased] — Native `NJOY2016` MVP Offline Stack (`ND-1a`–`ND-4`)
+
+### Added & Hardened
+- **Track 0 (`ND-1a`):** `Endf_tab` (`TAB1`/`TAB2`, `INT=1..5`), `Mf3_xs` union-grid merger, `Mf2_resonance` (`SLBW`/`MLBW` with `NAPS=0` `AP` preservation and `atan2` `phi_2`), `Reconr` adaptive linearizer with exact `<= 1e-12` channel closure, and `reconr-check` CLI self-test.
+- **Track 1 (`ND-1b`):** `Reich–Moore` (`LRF=3`, cancellation-free capture quadratic form), `R-Matrix Limited` (`LRF=7`, `KRM=3`, incident elastic pair target spin), structured `LRU=2` URR parsing, and `Reconr.thin_grid` / `thin_nuclide`.
+- **Track 2 (`ND-2`):** Native `Broadr` exact Cullen–Weisbin `SIGMA1` Doppler broadening (`Float.erf`/`Float.erfc`, asymptotic tails, `1/v` invariance, semigroup composition, `Par.map` determinism).
+- **Track 3 (`ND-3`):** Native `Purr` deterministic `SplitMix64` URR probability tables (hoisted potential scattering, 32-point Voigt quadrature), `Mf1_nubar` (fail-closed `LDG <> 0` guard), `Mf4_angle` (`LTT=0..3` with ENDF-6 §4.2.3 `Mixed` split dispatch), `Mf5_energy` (`LF=1,5,7,9,11,12` with exact `Watt_lf11` normalization), `Mf6_correlated` (`LAW=1,2,6,7` with `LANG=1` `P1..P_L` moments), `Schema 3.0.0-ce` (`ce_types`, `ce_validate`, `ce_writer`, `ce_reader` with `nubar`/`mf4`/`mf5`/`mf6` round-trip), and `build-ce` CLI.
+- **Track 4 (`ND-4`):** Native `Groupr` (`float iarray` quadrature, `iwt=4` analytic & `iwt=-4` slowing-down flux, `MF=6` continuum transfer folding), `Mf3x_cov` (`MF=31/33/35` incl. direct §35.2 `LIST`s and `LB=6` `NEC`), `Errorr_native` (`LB=0..9`, `LB=6` rectangular, two-pass `NC` `LTY=0`), `Native_pipeline` (`build-ce`, `build-native-mg`), and early `--no-njoy` dispatch in `scripts/colab_jeff33_pipeline.sh`.
+- **Track 5 (`ND-5` Layer 1 Rocq Proofs):** Discharged all **`21/21`** headline theorems (**`217 Qed.`**) across `7` `rocq/theories/L1_ND_*.v` modules (`L1_ND_Interp`: 25, `L1_ND_Resonance`: 31, `L1_ND_Doppler`: 71, `L1_ND_ProbTable`: 32, `L1_ND_GroupCollapse`: 36, `L1_ND_Covariance`: 13, `L1_ND_SchemaCe`: 9) with concrete non-vacuity witnesses, zero `Admitted`, zero custom axioms (`1` closed, `20` stdlib-classical). Upgraded `scripts/check_rocq_assumptions.sh` (`21/21` fail-closed `Print Assumptions`), `scripts/check_bridge_map.sh` (`35` rows, `21/21` bijection), `scripts/check_rocq_switch.sh` (fail-closed `10/10` lock check), `Makefile` (`check-axioms-strict` in `check-all`, new `check-rocq-all`), and `.github/workflows/ci.yml` (`rocq-replay` job replacing `proof-scaffold`).
+- **Track 6 Offline (`M30` & `M35`):** Added `Mf7_thermal` (`MF=7` `MT=2/4` `S(alpha,beta)`, `H2O`/`D2O`/`Graphite`/`BeO` presets), `Thermr` (`XMAS-172`/`SHEM-361` grids, `Schema 3.0.0` thermal upscatter CSR with detailed balance, optional `?allow_upscatter`/`?thermal_csr` hook in `Groupr`), `Heatr_gaminr` (`MT=301/443/444` KERMA/DPA & `GAMINR` `MF=12/13/15` photon production), `Burnup_inventory` (`180` unique strictly ascending nuclides for `JEFF-3.3`/`JEFF-4.0`/`ENDF/B-VIII.1`/`JENDL-5`), `Posterior_cov` (GLLS Bayesian posterior covariance update routed through `Covariance.psd_clip`), and CLI subcommands `inventory-info` and `emit-multilib-config`.
+- **Hygiene & CI:** Added `scripts/check_ocaml_style.sh` (SPDX, canonical `(* - <name> section - *)` banners, `.mli` docstrings, zero `Obj.magic`), converted all local `ref` cells in Tracks 0–6 modules to OxCaml `let mutable`, and wired `check_ocaml_style.sh`, `inventory-info`, `emit-multilib-config`, and `--dry-run --no-njoy --skip-openmc` into `Makefile` and `.github/workflows/ci.yml`.
+- **Verified:** **`116/116` OxCaml + `QCheck` tests passing** (`dune runtest --profile release`, including `zero_alloc_unboxed_kernels`), zero dev warnings, clean `dune build @fmt`, clean `atome-ndgen.opam` diff, **`217 Qed.`** (`21/21` fail-closed `Print Assumptions`), and `atome-ndgen 0.1.0` version check. External `JEFF-3.3` / `NJOY2016` / `OpenMC-ACE` parity runs remain pending.
+- **M11 Package & CLI Rename (`atome_service_a` → `atome-ndgen`):** Renamed opam package, public executable, sub-library public names (`atome-ndgen.*`), `test/test_service_a.ml` → `test/test_ndgen.ml`, `atome-ndgen.opam`, CI/Makefile checks, CLI help and `version` output (`atome-ndgen 0.1.0`), and script defaults (`ATOME_NDGEN_BIN`, keeping `ATOME_SERVICE_A_BIN` fallback).
 
 ---
 

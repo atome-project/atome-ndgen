@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Command-line entrypoint for [atome_service_a] subcommands. *)
+(** Command-line entrypoint for [atome-ndgen] subcommands. *)
 
 (* - functions section - *)
 

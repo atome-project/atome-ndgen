@@ -76,6 +76,11 @@ type tape =
     ["MAT 9228 MF33/MT102: skipped partner MAT1=9437 MT1=18 (other material)"]. *)
 val warning_to_string : warning -> string
 
+(** Parses an NJOY2016 [ERRORR] tape from a pre-split card array. *)
 val parse_cards : Endf_record.card array -> (tape, Atome_error.Errorr.t) result
+
+(** Parses an NJOY2016 [ERRORR] tape from raw ASCII text. *)
 val parse_string : string -> (tape, Atome_error.Errorr.t) result
+
+(** Reads and parses an NJOY2016 [ERRORR] tape from disk. *)
 val parse_file : string -> (tape, Atome_error.Errorr.t) result

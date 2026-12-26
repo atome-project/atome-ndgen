@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Alcotest suite for [Atome_bundle.Atg_compress] (Insight 4). *)
+(** Alcotest suite for [Atome_bundle.Atg_compress] (4D Bondarenko TT-SVD + PAV). *)
 
 open Atome_bundle
 

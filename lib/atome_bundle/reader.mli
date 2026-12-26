@@ -9,6 +9,9 @@
 
 (* - functions section - *)
 
+(** Reads and optionally verifies/validates a bundle directory containing [manifest.json]
+    and [bundle.h5]. Energy bounds are stored in eV, temperatures in K, and cross sections
+    in barns. *)
 val read_bundle
   :  ?validate:bool
   -> ?verify_sha256:bool

@@ -38,6 +38,7 @@ NJOY2016_REF="${ATOME_NJOY_REF:-2016.80}"
 
 DRY_RUN=0
 SKIP_NJOY=0
+NO_NJOY=0
 SKIP_OPENMC=0
 FETCH_ENDF=0
 INSTALL_NJOY=0
@@ -90,6 +91,7 @@ Options:
   --starter             Use the original 10-nuclide starter set instead of the 22-nuclide
                         full Superphenix core + steel + B4C inventory
   --skip-njoy           Reuse cached GENDF (and ERRORR) tapes inside <work-dir>/gendf/
+  --no-njoy             Use native OxCaml build-native-mg (zero Fortran NJOY2016 calls)
   --skip-openmc         Reuse cached OpenMC statepoint.*.h5 files inside <work-dir>/openmc_tier1/
   --threads <N>         OpenMC/Rayon/make thread count (default: logical cores)
   --data-dir <dir>      JEFF-3.3 ENDF-6 tapes (<dir>/endf/*.jeff33) & OpenMC HDF5 library root
@@ -100,7 +102,8 @@ Options:
 Environment: NJOY_BIN, OPENMC_BIN, OPENMC_CROSS_SECTIONS, ATOME_JEFF33_DATA_DIR,
 ATOME_JEFF33_WORK_DIR, ATOME_JEFF33_BUNDLE_DIR, ATOME_NJOY_DIR, ATOME_JEFF33_ROOT (root of all of
 the above; default /content/atome_local on Colab, the runtime's local disk), ATOME_LOCAL_DIR
-(OpenMC environment and library), ATOME_SERVICE_A_BIN (prebuilt Service A executable).
+(OpenMC environment and library), ATOME_NDGEN_BIN (prebuilt atome-ndgen executable;
+falls back to ATOME_SERVICE_A_BIN if set).
 EOF
 }
 
@@ -108,6 +111,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --skip-njoy) SKIP_NJOY=1; shift ;;
+    --no-njoy) NO_NJOY=1; SKIP_NJOY=1; INSTALL_NJOY=0; shift ;;
     --skip-openmc) SKIP_OPENMC=1; shift ;;
     --fetch-endf) FETCH_ENDF=1; shift ;;
     --install-njoy) INSTALL_NJOY=1; shift ;;
@@ -159,12 +163,14 @@ run_cmd() {
 service_a_cmd() {
   # A prebuilt Service A executable (e.g. the one `scripts/colab --mode gpu|jeff` keeps on local disk) skips
   # the OxCaml switch entirely.
-  if [[ -n "${ATOME_SERVICE_A_BIN:-}" ]]; then
+  if [[ -n "${ATOME_NDGEN_BIN:-}" ]]; then
+    run_cmd "${ATOME_NDGEN_BIN}" "$@"
+  elif [[ -n "${ATOME_SERVICE_A_BIN:-}" ]]; then
     run_cmd "${ATOME_SERVICE_A_BIN}" "$@"
   elif [[ -d "${SERVICE_A_DIR}/_opam" ]]; then
-    run_cmd opam exec --switch="${SERVICE_A_DIR}" -- dune exec --profile release --root "${SERVICE_A_DIR}" atome_service_a -- "$@"
+    run_cmd opam exec --switch="${SERVICE_A_DIR}" -- dune exec --profile release --root "${SERVICE_A_DIR}" atome-ndgen -- "$@"
   else
-    run_cmd dune exec --profile release --root "${SERVICE_A_DIR}" atome_service_a -- "$@"
+    run_cmd dune exec --profile release --root "${SERVICE_A_DIR}" atome-ndgen -- "$@"
   fi
 }
 
@@ -398,6 +404,52 @@ njoy_version() {
 if [[ "${FETCH_ENDF}" -eq 1 ]]; then
   fetch_endf
 fi
+
+# Native OxCaml pipeline (--no-njoy): bypass NJOY2016 install/decks/runs and OpenMC checks.
+if [[ "${NO_NJOY}" -eq 1 ]]; then
+  CFG_JSON="${JSON_DIR}/build_native_mg_config.json"
+  LIBRARY_ID="JEFF-3.3-ECCO33-NATIVE-OXCAML"
+  ENDF_JSON_LIST=()
+  for spec in "${NUCLIDES[@]}"; do
+    IFS=':' read -r _ _ endf_name <<< "${spec}"
+    ENDF_JSON_LIST+=("${ENDF_DIR}/${endf_name}")
+  done
+  WITH_COV_JSON="$([[ "${WITH_COV}" -eq 1 ]] && echo true || echo false)"
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    printf '[dry-run] native OxCaml pipeline (--no-njoy): %d ENDF tapes, with_covariances=%s\n' "${#ENDF_JSON_LIST[@]}" "${WITH_COV_JSON}"
+    printf '[dry-run] write %s (library_id=%s)\n' "${CFG_JSON}" "${LIBRARY_ID}"
+    printf '[dry-run] service_a build-native-mg %s %s\n' "${CFG_JSON}" "${OUT_BUNDLE}"
+    exit 0
+  fi
+  run_cmd mkdir -p "${JSON_DIR}" "${OUT_BUNDLE}"
+  for endf_tape in "${ENDF_JSON_LIST[@]}"; do
+    [[ -r "${endf_tape}" ]] || { echo "error: missing JEFF-3.3 ENDF tape ${endf_tape} (pass --fetch-endf)" >&2; exit 1; }
+  done
+  cat > "${CFG_JSON}" <<EOF
+{
+  "library_id": "${LIBRARY_ID}",
+  "endf_files": [$(json_list "${ENDF_JSON_LIST[@]}")],
+  "with_covariances": ${WITH_COV_JSON}
+}
+EOF
+  service_a_cmd build-native-mg "${CFG_JSON}" "${OUT_BUNDLE}"
+  cat > "${OUT_BUNDLE}/PROVENANCE.txt" <<EOF
+library_id: ${LIBRARY_ID}
+utc_date: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+host_os: $(uname -s) $(uname -r)
+host_arch: $(uname -m)
+njoy_version: native-oxcaml-atome-ndgen
+canonical_platform: Linux x86_64 CPU
+EOF
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "${OUT_BUNDLE}" && sha256sum bundle.h5 manifest.json PROVENANCE.txt > SHA256SUMS)
+  elif command -v shasum >/dev/null 2>&1; then
+    (cd "${OUT_BUNDLE}" && shasum -a 256 bundle.h5 manifest.json PROVENANCE.txt > SHA256SUMS)
+  fi
+  echo "[colab-jeff33] native OxCaml bundle ready at ${OUT_BUNDLE} (--no-njoy)"
+  exit 0
+fi
+
 if [[ "${INSTALL_NJOY}" -eq 1 ]]; then
   install_njoy
 fi

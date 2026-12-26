@@ -4,15 +4,18 @@
 
 (library
  (name atome_bundle)
- (public_name atome_service_a.bundle)
+ (public_name atome-ndgen.bundle)
  (private_modules
+  checks
   collapse_escape
   collapse_shielding
   collapse_spectrum
   collapse_condense
   collapse_freeze
+  covariance_numeric
   pipeline_config
-  pipeline_ingest)
+  pipeline_ingest
+  import)
  (libraries
   atome_error
   atome_log

@@ -26,9 +26,13 @@ type fission_energy =
 
 (* - functions section - *)
 
+(** Parses [MF=1/MT=458] fission-energy-release sections from a card array. *)
 val parse_cards
   :  Endf_record.card array
   -> (fission_energy list, Atome_error.Mf1_mt458.t) result
 
+(** Parses [MF=1/MT=458] sections from raw ENDF-6 ASCII text. *)
 val parse_string : string -> (fission_energy list, Atome_error.Mf1_mt458.t) result
+
+(** Reads and parses [MF=1/MT=458] sections from an ENDF-6 file on disk. *)
 val parse_file : string -> (fission_energy list, Atome_error.Mf1_mt458.t) result

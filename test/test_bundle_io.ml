@@ -34,7 +34,7 @@ let test_synthetic_bundles_and_hdf5_emit () =
     (b10.sigma_inf.(4) +. b10.sigma_inf.(10) +. b10.sigma_inf.(12))
     b10.sigma_inf.(2);
   let tmp_dir =
-    Filename.concat (Filename.get_temp_dir_name ()) "atome_service_a_unit_bundle"
+    Filename.concat (Filename.get_temp_dir_name ()) "atome_ndgen_unit_bundle"
   in
   Test_support.cleanup_bundle_dir tmp_dir;
   match Writer.write_bundle ~out_dir:tmp_dir b2g with
@@ -282,10 +282,10 @@ let test_escape_xs_and_external_decks () =
 
 (** Positive invariant property: arbitrary valid cross sections + GROUPR closure +
     normalized decay branching always pass [Validate.validate_bundle]. *)
-let qcheck_five_service_a_invariants =
+let qcheck_five_validation_invariants =
   QCheck.Test.make
     ~count:100
-    ~name:"Service A 5 validation invariants & NJOY GROUPR closure"
+    ~name:"atome-ndgen 5 validation invariants & NJOY GROUPR closure"
     QCheck.(
       quad
         (float_range 6.5 20.0)
@@ -913,7 +913,7 @@ let suite =
       "load_config_negative_errors"
       `Quick
       test_load_config_negative_errors
-  ; QCheck_alcotest.to_alcotest qcheck_five_service_a_invariants
+  ; QCheck_alcotest.to_alcotest qcheck_five_validation_invariants
   ; QCheck_alcotest.to_alcotest qcheck_negative_validation_cases
   ]
 ;;

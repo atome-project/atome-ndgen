@@ -4,8 +4,8 @@
 
 (library
  (name atome_endf)
- (public_name atome_service_a.endf)
- (private_modules gendf_csr gendf_parse)
+ (public_name atome-ndgen.endf)
+ (private_modules gendf_csr gendf_parse import par_endf)
  (libraries
   atome_error
   atome_log

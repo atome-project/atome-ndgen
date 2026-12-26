@@ -452,7 +452,7 @@ let build_covariances
     (match
        Covariance.covariances_of_files
          ~log:cov_log
-         ~energy_bounds_ev:(Array.map Units.to_float energy_bounds_ev)
+         ~energy_bounds_ev:(Units.float_array_of_ev energy_bounds_ev)
          ~nuclide_zais:
            (Array.to_list
               (Array.map (fun (n : nuclide_data) -> Nuclide_id.to_int n.zai) nuclides))

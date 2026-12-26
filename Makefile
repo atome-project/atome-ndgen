@@ -1,17 +1,35 @@
 # SPDX-License-Identifier: MIT
 OPAM_EXEC := $(if $(OPAM_SWITCH),opam exec --switch="$(OPAM_SWITCH)" --,opam exec --)
-.PHONY: help build test fmt fmt-check check-all
+ROCQ_SWITCH ?= atome-rocq
+ROCQ_EXEC := opam exec --switch="$(ROCQ_SWITCH)" --
+.PHONY: help build dev-build test fmt fmt-check rocq rocq-clean \
+	check-ocaml-style check-rocq-style check-axioms check-axioms-strict \
+	check-assumptions check-rocq-switch check-bridge-map check-rocq-all check-all
 
 help:
 	@echo "atome-ndgen targets:"
-	@echo "  make build       Release build (dune build --profile release)"
-	@echo "  make test        Run all 74 OxCaml + QCheck tests"
-	@echo "  make fmt         Format OxCaml sources (dune fmt)"
-	@echo "  make fmt-check   Verify ocamlformat compliance (dune build @fmt)"
-	@echo "  make check-all   Run fmt-check, bash syntax checks, build, test, and version check"
+	@echo "  make build              Release build (dune build --profile release)"
+	@echo "  make dev-build          Dev build with warnings as errors (dune build)"
+	@echo "  make test               Run all 116 OxCaml + QCheck tests"
+	@echo "  make fmt                Format OxCaml sources (dune fmt)"
+	@echo "  make fmt-check          Verify ocamlformat compliance (dune build @fmt)"
+	@echo "  make rocq               Out-of-tree Rocq build (ROCQ_SWITCH=$(ROCQ_SWITCH))"
+	@echo "  make rocq-clean         Remove rocq/_build/"
+	@echo "  make check-ocaml-style  Enforce SPDX, canonical banners, .mli docs, zero Obj.magic"
+	@echo "  make check-rocq-style   Enforce SPDX, 80-col, canonical banners, ASCII <=/>="
+	@echo "  make check-axioms       Fail-closed code-position axiom scan"
+	@echo "  make check-axioms-strict Require Qed. in every .v file"
+	@echo "  make check-assumptions  Fail-closed 21/21 Print Assumptions audit"
+	@echo "  make check-rocq-switch  Verify 10/10 packages in ROCQ_SWITCH lock"
+	@echo "  make check-bridge-map   Verify 21/21 doc/BRIDGE-MAP.md bijection and paths"
+	@echo "  make check-rocq-all     Run rocq build + style + strict axioms + assumptions + switch + bridge"
+	@echo "  make check-all          Run fmt-check, shell syntax, style, strict axioms, bridge, build, test, CLI"
 
 build:
 	$(OPAM_EXEC) dune build --profile release
+
+dev-build:
+	$(OPAM_EXEC) dune build
 
 test:
 	$(OPAM_EXEC) dune runtest --profile release
@@ -22,10 +40,46 @@ fmt:
 fmt-check:
 	$(OPAM_EXEC) dune build @fmt
 
-check-all: fmt-check
+rocq:
+	$(ROCQ_EXEC) dune build --root rocq
+
+rocq-clean:
+	rm -rf rocq/_build
+
+check-ocaml-style:
+	./scripts/check_ocaml_style.sh
+
+check-rocq-style:
+	./scripts/check_rocq_style.sh
+
+check-axioms:
+	./scripts/check_rocq_axioms.sh
+
+check-axioms-strict:
+	./scripts/check_rocq_axioms.sh --strict
+
+check-assumptions:
+	$(ROCQ_EXEC) ./scripts/check_rocq_assumptions.sh
+
+check-rocq-switch:
+	ROCQ_SWITCH="$(ROCQ_SWITCH)" ./scripts/check_rocq_switch.sh
+
+check-bridge-map:
+	./scripts/check_bridge_map.sh
+
+check-rocq-all: rocq check-rocq-style check-axioms-strict check-assumptions check-rocq-switch check-bridge-map
+
+check-all: fmt-check check-ocaml-style check-rocq-style check-axioms-strict check-bridge-map
 	bash -n scripts/*.sh scripts/lib/*.sh
+	@if command -v clang-format >/dev/null 2>&1; then \
+		clang-format --dry-run -Werror lib/atome_bundle/hdf5_stubs.c; \
+	fi
+	./scripts/colab_jeff33_pipeline.sh --dry-run --no-njoy --skip-openmc >/dev/null
+	$(MAKE) dev-build
 	$(MAKE) build
 	$(MAKE) test
-	@GOT="$$($(OPAM_EXEC) dune exec --profile release -- atome_service_a version)"; \
+	$(OPAM_EXEC) dune exec --profile release -- atome-ndgen reconr-check
+	$(OPAM_EXEC) dune exec --profile release -- atome-ndgen inventory-info
+	@GOT="$$($(OPAM_EXEC) dune exec --profile release -- atome-ndgen version)"; \
 		echo "version: $$GOT"; \
-		test "$$GOT" = "atome_service_a 0.1.0"
+		test "$$GOT" = "atome-ndgen 0.1.0"

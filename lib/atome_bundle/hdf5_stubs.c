@@ -1,24 +1,46 @@
 // SPDX-License-Identifier: MIT
-/* HDF5 C23 FFI stubs for Atome Service A.
+/* HDF5 C23 FFI stubs for atome-ndgen.
  *
- * Threading & GC invariant:
+ * Threading, GC & lock-order invariant:
  * - libhdf5 is not guaranteed thread-safe across builds, so all H5* calls
- * serialize under [atome_h5_mutex].
- * - Whenever a stub performs blocking HDF5 I/O, OCaml inputs are copied out of
- * the managed heap first, then [caml_release_runtime_system()] is called
- * before acquiring [atome_h5_mutex] to prevent lock-order deadlocks with OCaml
- * stop-the-world GC.
- * - Object creation timestamps are disabled via [untimed_create_plist] so
- * identical bundle inputs produce byte-identical HDF5 files and SHA-256
- * digests.
+ *   serialize under [atome_h5_mutex].
+ * - Strict lock-order rule:
+ *     copy out of OCaml heap -> caml_release_runtime_system()
+ *     -> pthread_mutex_lock(&atome_h5_mutex) -> H5* I/O
+ *     -> pthread_mutex_unlock(&atome_h5_mutex) ->
+ * caml_acquire_runtime_system()
+ *     -> construct OCaml return values.
+ *   Because no stub ever calls [caml_acquire_runtime_system()] or allocates on
+ *   the OCaml heap while holding [atome_h5_mutex], the GC custom-block
+ *   finalizer ([finalize_h5_handle], which runs with the runtime lock held)
+ * can safely acquire [atome_h5_mutex] without AB-BA stop-the-world deadlock.
+ * - Staging inputs out of the OCaml heap before releasing the runtime lock is
+ *   also mandatory for moving/compacting GC safety (another domain may
+ * relocate [v_arr] or [v_path] as soon as the runtime lock is dropped).
+ *
+ * Stack-vs-heap staging:
+ * - Small numeric writes ([<= ATOME_H5_STACK_ELEMS = 64], covering scalars,
+ *   energy bounds, temperature/sigma0 grids, and short metadata vectors) copy
+ *   into a fixed C stack buffer to avoid [malloc]/[free] churn; larger
+ * datasets spill to C heap. Path walks similarly stage paths [<= 255] bytes on
+ * stack.
+ * - Reads stage into a temporary C-heap buffer outside the runtime lock, free
+ *   it as soon as copied into OCaml memory (fast-pathing [Double_array_tag]
+ * via a single [memcpy]), and pre-fill boxed array slots with [Val_unit]
+ * before allocating elements so the GC never traces uninitialized pointers.
+ *
+ * Determinism:
+ * - Object creation timestamps are disabled via [untimed_create_plist] (fail-
+ *   closed, never falling back to [H5P_DEFAULT]) so identical bundle inputs
+ *   produce byte-identical HDF5 files and SHA-256 digests across OSes.
  *
  * Type conventions:
  * - Fixed-width numeric types ([int32_t], [uint32_t], [int64_t], and the
- * project-scoped binary64 alias [atome_f64]) are used throughout instead of
- * C's platform-sized keywords ([int], [double]).
+ *   project-scoped binary64 alias [atome_f64]) are used throughout instead of
+ *   C's platform-sized keywords ([int], [double]).
  * - Raw data slabs and string payloads use [uint8_t] bytes; [char *] is
- * restricted to NUL-terminated C-string FFI boundaries required by libc, HDF5,
- * and OCaml runtime.
+ *   restricted to NUL-terminated C-string FFI boundaries required by libc,
+ * HDF5, and OCaml runtime.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -66,6 +88,16 @@ static const size_t ATOME_MAX_CAML_STRING_LEN = ((size_t)Max_wosize
 
 // Stack bound on HDF5 tensor rank (avoids heap-allocating tiny hsize_t[]).
 constexpr int32_t ATOME_H5_MAX_DIMS = 16;
+
+// Stack staging bound for small numeric writes (512 bytes for f64): datasets
+// with len <= 64 (scalars, energy/temp/sigma0 grids) stage on the C stack to
+// avoid malloc/free churn while larger tensors spill to C heap before dropping
+// the OCaml runtime lock.
+constexpr size_t ATOME_H5_STACK_ELEMS = 64U;
+
+// Stack staging bound for HDF5 file/dataset paths (avoids malloc/free per
+// dataset call while spilling unusually long paths >= 256 bytes to C heap).
+constexpr size_t ATOME_H5_PATH_STACK_CAP = 256U;
 
 // Diagnostic message buffer sized safely below typical path+op error lengths.
 constexpr size_t ATOME_H5_ERR_CAP = 512U;
@@ -169,24 +201,36 @@ static void silence_h5_errors_locked(void)
     caml_failwith(buf);
 }
 
-/* Same as [fail_with_path], freeing [path_dup] before [caml_failwith]
+/* Free a path staged by [stage_caml_cstr] if it spilled to the C heap. */
+static void free_staged_cstr(char* path_staged, const char* stack_buf)
+{
+    if (path_staged && path_staged != stack_buf)
+        free(path_staged);
+}
+
+/* Same as [fail_with_path], releasing [path_staged] before [caml_failwith]
  * longjmps. */
-[[noreturn]] static void fail_op_free(const char* op, char* path_dup)
+[[noreturn]] static void
+fail_op_staged(const char* op, char* path_staged, const char* stack_buf)
 {
     char buf[ATOME_H5_ERR_CAP];
     snprintf(buf,
              sizeof(buf),
              "%s failed for '%s'",
              op,
-             path_dup ? path_dup : "<null>");
-    free(path_dup);
+             path_staged ? path_staged : "<null>");
+    free_staged_cstr(path_staged, stack_buf);
     caml_failwith(buf);
 }
 
-/* Duplicate an OCaml string as a NUL-terminated C string so the OCaml runtime
+/* Stage an OCaml string as a NUL-terminated C string so the OCaml runtime
  * lock can be released before entering HDF5. Rejects embedded NUL bytes to
- * prevent silent path truncation. Caller owns the returned pointer. */
-static char* dup_caml_cstr(value v_str, const char* op)
+ * prevent silent path truncation. Copies into [stack_buf] when [len < cap] to
+ * eliminate [malloc]/[free] churn on every dataset path, spilling to C heap
+ * only for unusually long paths. */
+static char* stage_caml_cstr(value       v_str,
+                             char        stack_buf[ATOME_H5_PATH_STACK_CAP],
+                             const char* op)
 {
     const mlsize_t len = caml_string_length(v_str);
     if (len > 0U && memchr(Bytes_val(v_str), '\0', (size_t)len) != nullptr) {
@@ -194,7 +238,9 @@ static char* dup_caml_cstr(value v_str, const char* op)
         snprintf(buf, sizeof(buf), "%s: path contains embedded NUL byte", op);
         caml_invalid_argument(buf);
     }
-    char* copy = malloc((size_t)len + 1U);
+    char* copy = ((size_t)len + 1U <= ATOME_H5_PATH_STACK_CAP)
+                     ? stack_buf
+                     : malloc((size_t)len + 1U);
     if (!copy)
         return nullptr;
     if (len > 0U) {
@@ -744,12 +790,12 @@ CAMLprim value caml_atome_h5_open_readonly(value v_path)
 {
     CAMLparam1(v_path);
     CAMLlocal1(v_box);
-    char* path_dup = dup_caml_cstr(v_path, "H5Fopen");
-    if (!path_dup)
-        fail_with_path("malloc (H5Fopen)", String_val(v_path));
-
     struct atome_h5_handle* h = nullptr;
     v_box                     = alloc_h5_handle_box(&h);
+    char  path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Fopen");
+    if (!path_dup)
+        fail_with_path("malloc (H5Fopen)", String_val(v_path));
 
     caml_release_runtime_system();
     pthread_mutex_lock(&atome_h5_mutex);
@@ -763,8 +809,8 @@ CAMLprim value caml_atome_h5_open_readonly(value v_path)
     caml_acquire_runtime_system();
 
     if (fid < 0)
-        fail_op_free("H5Fopen", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Fopen", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(v_box);
 }
 
@@ -773,8 +819,9 @@ CAMLprim value caml_atome_h5_open_readonly(value v_path)
 CAMLprim value caml_atome_h5_exists(value v_fid, value v_path)
 {
     CAMLparam2(v_fid, v_path);
-    struct atome_h5_handle* h        = require_h5_handle(v_fid, "H5Lexists");
-    char*                   path_dup = dup_caml_cstr(v_path, "H5Lexists");
+    struct atome_h5_handle* h = require_h5_handle(v_fid, "H5Lexists");
+    char                    path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Lexists");
     if (!path_dup)
         fail_with_path("malloc (H5Lexists)", String_val(v_path));
 
@@ -789,8 +836,8 @@ CAMLprim value caml_atome_h5_exists(value v_fid, value v_path)
     caml_acquire_runtime_system();
 
     if (rc < 0)
-        fail_op_free("H5Lexists", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Lexists", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(Val_bool(rc > 0));
 }
 
@@ -803,7 +850,8 @@ CAMLprim value caml_atome_h5_read_f64_shaped(value v_fid, value v_path)
     CAMLparam2(v_fid, v_path);
     CAMLlocal3(v_dims, v_arr, v_pair);
     struct atome_h5_handle* h = require_h5_handle(v_fid, "read_f64_shaped");
-    char* path_dup            = dup_caml_cstr(v_path, "read_f64_shaped");
+    char                    path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "read_f64_shaped");
     if (!path_dup)
         fail_with_path("malloc (f64 read)", String_val(v_path));
 
@@ -823,8 +871,8 @@ CAMLprim value caml_atome_h5_read_f64_shaped(value v_fid, value v_path)
         &npts,
         &raw);
     if (err_op)
-        fail_op_free(err_op, path_dup);
-    free(path_dup);
+        fail_op_staged(err_op, path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
 
     /* Free [raw] via [caml_f64_array_of_c_buf] before allocating [v_dims] and
      * [v_pair] so no C-heap buffer stays live across subsequent allocations.
@@ -846,7 +894,8 @@ CAMLprim value caml_atome_h5_read_f64_flat(value v_fid, value v_path)
 {
     CAMLparam2(v_fid, v_path);
     struct atome_h5_handle* h = require_h5_handle(v_fid, "read_f64_flat");
-    char*                   path_dup = dup_caml_cstr(v_path, "read_f64_flat");
+    char                    path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "read_f64_flat");
     if (!path_dup)
         fail_with_path("malloc (f64 flat read)", String_val(v_path));
 
@@ -864,8 +913,8 @@ CAMLprim value caml_atome_h5_read_f64_flat(value v_fid, value v_path)
         &npts,
         &raw);
     if (err_op)
-        fail_op_free(err_op, path_dup);
-    free(path_dup);
+        fail_op_staged(err_op, path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
 
     CAMLreturn(caml_f64_array_of_c_buf(raw, npts));
 }
@@ -877,7 +926,8 @@ CAMLprim value caml_atome_h5_read_int_flat(value v_fid, value v_path)
     CAMLparam2(v_fid, v_path);
     CAMLlocal1(v_arr);
     struct atome_h5_handle* h = require_h5_handle(v_fid, "read_int_flat");
-    char*                   path_dup = dup_caml_cstr(v_path, "read_int_flat");
+    char                    path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "read_int_flat");
     if (!path_dup)
         fail_with_path("malloc (int read)", String_val(v_path));
 
@@ -894,21 +944,23 @@ CAMLprim value caml_atome_h5_read_int_flat(value v_fid, value v_path)
                                                        &npts,
                                                        &raw);
     if (err_op)
-        fail_op_free(err_op, path_dup);
+        fail_op_staged(err_op, path_dup, path_stack);
 
     int64_t* tmp = raw;
     if (npts <= 0 || !tmp) {
         free(tmp);
-        free(path_dup);
+        free_staged_cstr(path_dup, path_stack);
         CAMLreturn(Atom(0));
     }
     for (hssize_t i = 0; i < npts; i++) {
         if (tmp[i] < (int64_t)Min_long || tmp[i] > (int64_t)Max_long) {
             free(tmp);
-            fail_op_free("H5Dread (int64 out of OCaml int range)", path_dup);
+            fail_op_staged("H5Dread (int64 out of OCaml int range)",
+                           path_dup,
+                           path_stack);
         }
     }
-    free(path_dup);
+    free_staged_cstr(path_dup, path_stack);
 
     v_arr = caml_alloc((mlsize_t)npts, 0);
     for (hssize_t i = 0; i < npts; i++) {
@@ -924,7 +976,8 @@ CAMLprim value caml_atome_h5_read_i64_flat(value v_fid, value v_path)
     CAMLparam2(v_fid, v_path);
     CAMLlocal2(v_arr, v_item);
     struct atome_h5_handle* h = require_h5_handle(v_fid, "read_i64_flat");
-    char*                   path_dup = dup_caml_cstr(v_path, "read_i64_flat");
+    char                    path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "read_i64_flat");
     if (!path_dup)
         fail_with_path("malloc (i64 read)", String_val(v_path));
 
@@ -941,8 +994,8 @@ CAMLprim value caml_atome_h5_read_i64_flat(value v_fid, value v_path)
                                                        &npts,
                                                        &raw);
     if (err_op)
-        fail_op_free(err_op, path_dup);
-    free(path_dup);
+        fail_op_staged(err_op, path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
 
     int64_t* tmp = raw;
     if (npts <= 0 || !tmp) {
@@ -972,7 +1025,8 @@ CAMLprim value caml_atome_h5_read_strings(value v_fid, value v_path)
     uint8_t**               copies = nullptr;
     size_t*                 lens   = nullptr;
     const char*             err_op = nullptr;
-    char*                   path_dup = dup_caml_cstr(v_path, "read_strings");
+    char                    path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "read_strings");
     if (!path_dup)
         fail_with_path("malloc (str read)", String_val(v_path));
 
@@ -1007,8 +1061,8 @@ CAMLprim value caml_atome_h5_read_strings(value v_fid, value v_path)
     caml_acquire_runtime_system();
 
     if (err_op)
-        fail_op_free(err_op, path_dup);
-    free(path_dup);
+        fail_op_staged(err_op, path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
 
     if (npts == 0) {
         CAMLreturn(Atom(0));
@@ -1039,12 +1093,12 @@ CAMLprim value caml_atome_h5_create(value v_path)
 {
     CAMLparam1(v_path);
     CAMLlocal1(v_box);
-    char* path_dup = dup_caml_cstr(v_path, "H5Fcreate");
-    if (!path_dup)
-        fail_with_path("malloc (H5Fcreate)", String_val(v_path));
-
     struct atome_h5_handle* h = nullptr;
     v_box                     = alloc_h5_handle_box(&h);
+    char  path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Fcreate");
+    if (!path_dup)
+        fail_with_path("malloc (H5Fcreate)", String_val(v_path));
 
     caml_release_runtime_system();
     pthread_mutex_lock(&atome_h5_mutex);
@@ -1063,8 +1117,8 @@ CAMLprim value caml_atome_h5_create(value v_path)
     caml_acquire_runtime_system();
 
     if (fid < 0)
-        fail_op_free("H5Fcreate", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Fcreate", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(v_box);
 }
 
@@ -1116,13 +1170,15 @@ CAMLprim value caml_atome_h5_write_f64_array(value v_fid,
     }
 
     size_t     len = 0U;
+    atome_f64  stack_buf[ATOME_H5_STACK_ELEMS];
     atome_f64* buf = nullptr;
     if (Wosize_val(v_arr) > 0U) {
         if (Tag_val(v_arr) == Double_array_tag) {
             len = (size_t)(Wosize_val(v_arr) / Double_wosize);
             if (len != expected)
                 fail_with_path("H5Dwrite (f64 array len)", String_val(v_path));
-            buf = malloc(len * sizeof(*buf));
+            buf = (len <= ATOME_H5_STACK_ELEMS) ? stack_buf
+                                                : malloc(len * sizeof(*buf));
             if (!buf)
                 fail_with_path("malloc (f64 array)", String_val(v_path));
             memcpy(buf, (const void*)Bp_val(v_arr), len * sizeof(*buf));
@@ -1130,7 +1186,8 @@ CAMLprim value caml_atome_h5_write_f64_array(value v_fid,
             len = (size_t)Wosize_val(v_arr);
             if (len != expected)
                 fail_with_path("H5Dwrite (f64 array len)", String_val(v_path));
-            buf = malloc(len * sizeof(*buf));
+            buf = (len <= ATOME_H5_STACK_ELEMS) ? stack_buf
+                                                : malloc(len * sizeof(*buf));
             if (!buf)
                 fail_with_path("malloc (f64 array)", String_val(v_path));
             for (size_t i = 0U; i < len; i++) {
@@ -1141,9 +1198,11 @@ CAMLprim value caml_atome_h5_write_f64_array(value v_fid,
         fail_with_path("H5Dwrite (f64 array len)", String_val(v_path));
     }
 
-    char* path_dup = dup_caml_cstr(v_path, "H5Dwrite (f64)");
+    char  path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Dwrite (f64)");
     if (!path_dup) {
-        free(buf);
+        if (buf != stack_buf)
+            free(buf);
         fail_with_path("malloc (f64 array path)", String_val(v_path));
     }
     const int32_t rc = write_dataset_unlocked(h,
@@ -1155,10 +1214,11 @@ CAMLprim value caml_atome_h5_write_f64_array(value v_fid,
                                               expected,
                                               buf,
                                               len);
-    free(buf);
+    if (buf != stack_buf)
+        free(buf);
     if (rc < 0)
-        fail_op_free("H5Dwrite (f64 array)", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Dwrite (f64 array)", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(Val_unit);
 }
 
@@ -1179,24 +1239,29 @@ CAMLprim value caml_atome_h5_write_u32_array(value v_fid,
     const size_t len = (size_t)Wosize_val(v_arr);
     if (len != expected)
         fail_with_path("H5Dwrite (u32 len)", String_val(v_path));
+    uint32_t  stack_buf[ATOME_H5_STACK_ELEMS];
     uint32_t* buf = nullptr;
     if (len > 0U) {
-        buf = malloc(len * sizeof(*buf));
+        buf = (len <= ATOME_H5_STACK_ELEMS) ? stack_buf
+                                            : malloc(len * sizeof(*buf));
         if (!buf)
             fail_with_path("malloc (u32)", String_val(v_path));
         for (size_t i = 0U; i < len; i++) {
             const intnat v = Long_val(Field(v_arr, (mlsize_t)i));
             if (v < 0 || (uint64_t)v > (uint64_t)UINT32_MAX) {
-                free(buf);
+                if (buf != stack_buf)
+                    free(buf);
                 caml_invalid_argument(
                     "Hdf5.write_u32 value out of uint32 range");
             }
             buf[i] = (uint32_t)v;
         }
     }
-    char* path_dup = dup_caml_cstr(v_path, "H5Dwrite (u32)");
+    char  path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Dwrite (u32)");
     if (!path_dup) {
-        free(buf);
+        if (buf != stack_buf)
+            free(buf);
         fail_with_path("malloc (u32 path)", String_val(v_path));
     }
     const int32_t rc = write_dataset_unlocked(h,
@@ -1208,10 +1273,11 @@ CAMLprim value caml_atome_h5_write_u32_array(value v_fid,
                                               expected,
                                               buf,
                                               len);
-    free(buf);
+    if (buf != stack_buf)
+        free(buf);
     if (rc < 0)
-        fail_op_free("H5Dwrite (u32)", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Dwrite (u32)", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(Val_unit);
 }
 
@@ -1231,24 +1297,29 @@ CAMLprim value caml_atome_h5_write_i32_array(value v_fid,
     const size_t len = (size_t)Wosize_val(v_arr);
     if (len != expected)
         fail_with_path("H5Dwrite (i32 len)", String_val(v_path));
+    int32_t  stack_buf[ATOME_H5_STACK_ELEMS];
     int32_t* buf = nullptr;
     if (len > 0U) {
-        buf = malloc(len * sizeof(*buf));
+        buf = (len <= ATOME_H5_STACK_ELEMS) ? stack_buf
+                                            : malloc(len * sizeof(*buf));
         if (!buf)
             fail_with_path("malloc (i32)", String_val(v_path));
         for (size_t i = 0U; i < len; i++) {
             const intnat v = Long_val(Field(v_arr, (mlsize_t)i));
             if (v < INT32_MIN || v > INT32_MAX) {
-                free(buf);
+                if (buf != stack_buf)
+                    free(buf);
                 caml_invalid_argument(
                     "Hdf5.write_i32 value out of int32 range");
             }
             buf[i] = (int32_t)v;
         }
     }
-    char* path_dup = dup_caml_cstr(v_path, "H5Dwrite (i32)");
+    char  path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Dwrite (i32)");
     if (!path_dup) {
-        free(buf);
+        if (buf != stack_buf)
+            free(buf);
         fail_with_path("malloc (i32 path)", String_val(v_path));
     }
     const int32_t rc = write_dataset_unlocked(h,
@@ -1260,10 +1331,11 @@ CAMLprim value caml_atome_h5_write_i32_array(value v_fid,
                                               expected,
                                               buf,
                                               len);
-    free(buf);
+    if (buf != stack_buf)
+        free(buf);
     if (rc < 0)
-        fail_op_free("H5Dwrite (i32)", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Dwrite (i32)", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(Val_unit);
 }
 
@@ -1283,24 +1355,29 @@ CAMLprim value caml_atome_h5_write_u8_array(value v_fid,
     const size_t len = (size_t)Wosize_val(v_arr);
     if (len != expected)
         fail_with_path("H5Dwrite (u8 len)", String_val(v_path));
+    uint8_t  stack_buf[ATOME_H5_STACK_ELEMS];
     uint8_t* buf = nullptr;
     if (len > 0U) {
-        buf = malloc(len * sizeof(*buf));
+        buf = (len <= ATOME_H5_STACK_ELEMS) ? stack_buf
+                                            : malloc(len * sizeof(*buf));
         if (!buf)
             fail_with_path("malloc (u8)", String_val(v_path));
         for (size_t i = 0U; i < len; i++) {
             const intnat v = Long_val(Field(v_arr, (mlsize_t)i));
             if (v < 0 || v > 255) {
-                free(buf);
+                if (buf != stack_buf)
+                    free(buf);
                 caml_invalid_argument(
                     "Hdf5.write_u8 value out of uint8 range");
             }
             buf[i] = (uint8_t)v;
         }
     }
-    char* path_dup = dup_caml_cstr(v_path, "H5Dwrite (u8)");
+    char  path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Dwrite (u8)");
     if (!path_dup) {
-        free(buf);
+        if (buf != stack_buf)
+            free(buf);
         fail_with_path("malloc (u8 path)", String_val(v_path));
     }
     const int32_t rc = write_dataset_unlocked(h,
@@ -1312,10 +1389,11 @@ CAMLprim value caml_atome_h5_write_u8_array(value v_fid,
                                               expected,
                                               buf,
                                               len);
-    free(buf);
+    if (buf != stack_buf)
+        free(buf);
     if (rc < 0)
-        fail_op_free("H5Dwrite (u8)", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Dwrite (u8)", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(Val_unit);
 }
 
@@ -1364,7 +1442,8 @@ CAMLprim value caml_atome_h5_write_strings(value v_fid,
             memcpy(buf + ((size_t)i * max_len), Bytes_val(v_s), l);
         }
     }
-    char* path_dup = dup_caml_cstr(v_path, "H5Dwrite (str)");
+    char  path_stack[ATOME_H5_PATH_STACK_CAP];
+    char* path_dup = stage_caml_cstr(v_path, path_stack, "H5Dwrite (str)");
     if (!path_dup) {
         free(buf);
         fail_with_path("malloc (write_strings)", String_val(v_path));
@@ -1397,7 +1476,7 @@ CAMLprim value caml_atome_h5_write_strings(value v_fid,
 
     free(buf);
     if (rc < 0)
-        fail_op_free("H5Dwrite (str)", path_dup);
-    free(path_dup);
+        fail_op_staged("H5Dwrite (str)", path_dup, path_stack);
+    free_staged_cstr(path_dup, path_stack);
     CAMLreturn(Val_unit);
 }

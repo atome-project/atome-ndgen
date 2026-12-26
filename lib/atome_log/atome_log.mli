@@ -1,6 +1,6 @@
 @@ (* SPDX-License-Identifier: MIT *) portable
 
-(** Structured, portable, zero-global logging for [atome_service_a].
+(** Structured, portable, zero-global logging for [atome-ndgen].
 
     Built on [ppx_log] and OxCaml [Capsule]-guarded sinks:
     - Call sites use [[%log.t.debug log ...]] / [[%log.t.info log ...]] /

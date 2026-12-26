@@ -68,7 +68,7 @@ let find_units_inc () =
   in
   let opam_cands =
     match Sys.getenv_opt "OPAM_SWITCH_PREFIX" with
-    | Some p -> [ Filename.concat p "lib/atome_service_a/units" ]
+    | Some p -> [ Filename.concat p "lib/atome-ndgen/units" ]
     | None -> []
   in
   let rel_cands =

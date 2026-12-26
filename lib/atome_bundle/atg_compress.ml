@@ -1,10 +1,19 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Insight 4: Arithmetic Tensor Geometry (ATG) 4D Bondarenko [(rx, T, sigma0, g)] TT-SVD
-    compression with exact L2-optimal PAV [sigma0] monotonicity projection and hard
-    [0.85x] anti-bloat gating. *)
+(** Arithmetic Tensor Geometry (ATG) 4D Bondarenko [(rx, T, sigma0, g)] TT-SVD compression
+    with exact L2-optimal PAV [sigma0] monotonicity projection and hard [0.85x] anti-bloat
+    gating.
+
+    Implementation notes:
+    - [svd_thin] and [bipartition_svs_4d] form the smaller Gram matrix ([A A^T] when
+      [m <= n], else [A^T A]) in a flat contiguous row-major [float array] and run
+      in-place cyclic Jacobi sweeps ([jacobi_sym_eigen_inplace] /
+      [jacobi_sym_eigen_evals_inplace]) using unboxed [Float_u] ([float#]) Givens
+      rotations and [let mutable] accumulators.
+    - Eigenvalue sorting uses in-place insertion sort with zero tuple allocation. *)
 
 open Atome_units
+module F = Stdlib_upstream_compatible.Float_u
 
 (* - constants section - *)
 
@@ -48,18 +57,107 @@ type bundle_atg_report =
 
 (* - internal helpers section - *)
 
-let l2_norm v =
-  let mutable s = 0.0 in
+let[@zero_alloc] l2_norm_u (v : float array) : float# =
+  let mutable s = #0.0 in
   for i = 0 to Array.length v - 1 do
-    let x = v.(i) in
-    s <- s +. (x *. x)
+    let x = F.of_float v.(i) in
+    s <- F.add s (F.mul x x)
   done;
-  Float.sqrt s
+  F.sqrt s
 ;;
 
-let jacobi_sym_eigen a_in n =
-  let a = Array.copy a_in in
-  let v = Array.make (n * n) 0.0 in
+let l2_norm v = F.to_float (l2_norm_u v)
+
+let[@zero_alloc] jacobi_sym_eigen_evals_core (a : float array) n (evals : float array) =
+  let mutable scale = 1.0e-30 in
+  for i = 0 to Array.length a - 1 do
+    let av = Float.abs a.(i) in
+    if av > scale then scale <- av
+  done;
+  let tol = jacobi_rel_tol *. scale in
+  let mutable sweep = 0 in
+  let mutable converged = false in
+  while sweep < jacobi_max_sweeps && not converged do
+    sweep <- sweep + 1;
+    let mutable max_off = 0.0 in
+    for p = 0 to n - 1 do
+      let rp = p * n in
+      for q = p + 1 to n - 1 do
+        let av = Float.abs a.(rp + q) in
+        if av > max_off then max_off <- av
+      done
+    done;
+    if max_off <= tol
+    then converged <- true
+    else
+      for p = 0 to n - 1 do
+        let rp = p * n in
+        for q = p + 1 to n - 1 do
+          let apq = a.(rp + q) in
+          if Float.abs apq > tol
+          then (
+            let rq = q * n in
+            let app = a.(rp + p) in
+            let aqq = a.(rq + q) in
+            let tau = (aqq -. app) /. (2.0 *. apq) in
+            let h_tau = Float.hypot tau 1.0 in
+            let t =
+              if tau >= 0.0 then 1.0 /. (tau +. h_tau) else -1.0 /. (-.tau +. h_tau)
+            in
+            let c = 1.0 /. Float.hypot t 1.0 in
+            let s = t *. c in
+            a.(rp + p) <- app -. (t *. apq);
+            a.(rq + q) <- aqq +. (t *. apq);
+            a.(rp + q) <- 0.0;
+            a.(rq + p) <- 0.0;
+            let cu = F.of_float c in
+            let su = F.of_float s in
+            for r = 0 to n - 1 do
+              if r <> p && r <> q
+              then (
+                let rr = r * n in
+                let arp = F.of_float a.(rr + p) in
+                let arq = F.of_float a.(rr + q) in
+                let np = F.to_float (F.sub (F.mul cu arp) (F.mul su arq)) in
+                let nq = F.to_float (F.add (F.mul su arp) (F.mul cu arq)) in
+                a.(rr + p) <- np;
+                a.(rp + r) <- np;
+                a.(rr + q) <- nq;
+                a.(rq + r) <- nq)
+            done)
+        done
+      done
+  done;
+  for i = 0 to n - 1 do
+    evals.(i) <- Float.max 0.0 a.((i * n) + i)
+  done;
+  (* Insertion sort descending — zero tuple allocations. *)
+  for i = 1 to n - 1 do
+    let key = evals.(i) in
+    let mutable j = i - 1 in
+    while j >= 0 && evals.(j) < key do
+      evals.(j + 1) <- evals.(j);
+      j <- j - 1
+    done;
+    evals.(j + 1) <- key
+  done
+;;
+
+let jacobi_sym_eigen_evals_inplace (a : float array) n =
+  let evals = Array.make n 0.0 in
+  jacobi_sym_eigen_evals_core a n evals;
+  evals
+;;
+
+let[@zero_alloc] jacobi_sym_eigen_core
+  (a : float array)
+  (v : float array)
+  (order : int array)
+  (diag : float array)
+  (evals : float array)
+  (evecs : float array)
+  n
+  =
   for i = 0 to n - 1 do
     v.((i * n) + i) <- 1.0
   done;
@@ -75,8 +173,9 @@ let jacobi_sym_eigen a_in n =
     sweep <- sweep + 1;
     let mutable max_off = 0.0 in
     for p = 0 to n - 1 do
+      let rp = p * n in
       for q = p + 1 to n - 1 do
-        let av = Float.abs a.((p * n) + q) in
+        let av = Float.abs a.(rp + q) in
         if av > max_off then max_off <- av
       done
     done;
@@ -84,57 +183,89 @@ let jacobi_sym_eigen a_in n =
     then converged <- true
     else
       for p = 0 to n - 1 do
+        let rp = p * n in
         for q = p + 1 to n - 1 do
-          let apq = a.((p * n) + q) in
+          let apq = a.(rp + q) in
           if Float.abs apq > tol
           then (
-            let app = a.((p * n) + p) in
-            let aqq = a.((q * n) + q) in
+            let rq = q * n in
+            let app = a.(rp + p) in
+            let aqq = a.(rq + q) in
             let tau = (aqq -. app) /. (2.0 *. apq) in
+            let h_tau = Float.hypot tau 1.0 in
             let t =
-              if tau >= 0.0
-              then 1.0 /. (tau +. Float.hypot tau 1.0)
-              else -1.0 /. (-.tau +. Float.hypot tau 1.0)
+              if tau >= 0.0 then 1.0 /. (tau +. h_tau) else -1.0 /. (-.tau +. h_tau)
             in
             let c = 1.0 /. Float.hypot t 1.0 in
             let s = t *. c in
-            a.((p * n) + p) <- app -. (t *. apq);
-            a.((q * n) + q) <- aqq +. (t *. apq);
-            a.((p * n) + q) <- 0.0;
-            a.((q * n) + p) <- 0.0;
+            a.(rp + p) <- app -. (t *. apq);
+            a.(rq + q) <- aqq +. (t *. apq);
+            a.(rp + q) <- 0.0;
+            a.(rq + p) <- 0.0;
+            let cu = F.of_float c in
+            let su = F.of_float s in
             for r = 0 to n - 1 do
               if r <> p && r <> q
               then (
-                let arp = a.((r * n) + p) in
-                let arq = a.((r * n) + q) in
-                let np = (c *. arp) -. (s *. arq) in
-                let nq = (s *. arp) +. (c *. arq) in
-                a.((r * n) + p) <- np;
-                a.((p * n) + r) <- np;
-                a.((r * n) + q) <- nq;
-                a.((q * n) + r) <- nq)
+                let rr = r * n in
+                let arp = F.of_float a.(rr + p) in
+                let arq = F.of_float a.(rr + q) in
+                let np = F.to_float (F.sub (F.mul cu arp) (F.mul su arq)) in
+                let nq = F.to_float (F.add (F.mul su arp) (F.mul cu arq)) in
+                a.(rr + p) <- np;
+                a.(rp + r) <- np;
+                a.(rr + q) <- nq;
+                a.(rq + r) <- nq)
             done;
             for r = 0 to n - 1 do
-              let vrp = v.((r * n) + p) in
-              let vrq = v.((r * n) + q) in
-              v.((r * n) + p) <- (c *. vrp) -. (s *. vrq);
-              v.((r * n) + q) <- (s *. vrp) +. (c *. vrq)
+              let rr = r * n in
+              let vrp = F.of_float v.(rr + p) in
+              let vrq = F.of_float v.(rr + q) in
+              v.(rr + p) <- F.to_float (F.sub (F.mul cu vrp) (F.mul su vrq));
+              v.(rr + q) <- F.to_float (F.add (F.mul su vrp) (F.mul cu vrq))
             done)
         done
       done
   done;
-  let pairs = Array.init n (fun i -> a.((i * n) + i), i) in
-  Array.sort (fun (x, _) (y, _) -> Float.compare y x) pairs;
-  let evals = Array.init n (fun i -> Float.max 0.0 (fst pairs.(i))) in
-  let evecs = Array.make (n * n) 0.0 in
+  (* Insertion sort descending by eigenvalue — zero tuple allocations. *)
+  for i = 0 to n - 1 do
+    order.(i) <- i;
+    diag.(i) <- a.((i * n) + i)
+  done;
+  for i = 1 to n - 1 do
+    let key_v = diag.(i) in
+    let key_i = order.(i) in
+    let mutable j = i - 1 in
+    while j >= 0 && diag.(j) < key_v do
+      diag.(j + 1) <- diag.(j);
+      order.(j + 1) <- order.(j);
+      j <- j - 1
+    done;
+    diag.(j + 1) <- key_v;
+    order.(j + 1) <- key_i
+  done;
+  for i = 0 to n - 1 do
+    evals.(i) <- Float.max 0.0 diag.(i)
+  done;
   for col_new = 0 to n - 1 do
-    let col_old = snd pairs.(col_new) in
+    let col_old = order.(col_new) in
     for row = 0 to n - 1 do
       evecs.((row * n) + col_new) <- v.((row * n) + col_old)
     done
-  done;
+  done
+;;
+
+let jacobi_sym_eigen_inplace (a : float array) n =
+  let v = Array.make (n * n) 0.0 in
+  let order = Array.make n 0 in
+  let diag = Array.make n 0.0 in
+  let evals = Array.make n 0.0 in
+  let evecs = Array.make (n * n) 0.0 in
+  jacobi_sym_eigen_core a v order diag evals evecs n;
   evals, evecs
 ;;
+
+let jacobi_sym_eigen a_in n = jacobi_sym_eigen_inplace (Array.copy a_in) n
 
 let svd_thin a ~m ~n =
   let k = Int.min m n in
@@ -142,29 +273,37 @@ let svd_thin a ~m ~n =
   then (
     let gram = Array.make (m * m) 0.0 in
     for i = 0 to m - 1 do
+      let ri = i * n in
       for j = i to m - 1 do
-        let mutable sum = 0.0 in
+        let rj = j * n in
+        let mutable sum = #0.0 in
         for c = 0 to n - 1 do
-          sum <- sum +. (a.((i * n) + c) *. a.((j * n) + c))
+          sum <- F.add sum (F.mul (F.of_float a.(ri + c)) (F.of_float a.(rj + c)))
         done;
-        gram.((i * m) + j) <- sum;
-        gram.((j * m) + i) <- sum
+        let v = F.to_float sum in
+        gram.((i * m) + j) <- v;
+        gram.((j * m) + i) <- v
       done
     done;
-    let evals, u = jacobi_sym_eigen gram m in
-    let s = Array.init k (fun r -> Float.sqrt evals.(r)) in
+    let evals, u = jacobi_sym_eigen_inplace gram m in
+    let s = Array.make k 0.0 in
+    for r = 0 to k - 1 do
+      s.(r) <- Float.sqrt evals.(r)
+    done;
     let s_floor = 1.0e-15 *. Float.max s.(0) 1.0e-30 in
     let vt = Array.make (k * n) 0.0 in
     for r = 0 to k - 1 do
       if s.(r) > s_floor
       then (
         let inv_s = 1.0 /. s.(r) in
+        let r_off = r * n in
         for c = 0 to n - 1 do
-          let mutable sum = 0.0 in
+          let mutable sum = #0.0 in
           for i = 0 to m - 1 do
-            sum <- sum +. (u.((i * m) + r) *. a.((i * n) + c))
+            sum
+            <- F.add sum (F.mul (F.of_float u.((i * m) + r)) (F.of_float a.((i * n) + c)))
           done;
-          vt.((r * n) + c) <- sum *. inv_s
+          vt.(r_off + c) <- F.to_float sum *. inv_s
         done)
     done;
     u, s, vt, k)
@@ -172,32 +311,39 @@ let svd_thin a ~m ~n =
     let gram = Array.make (n * n) 0.0 in
     for i = 0 to n - 1 do
       for j = i to n - 1 do
-        let mutable sum = 0.0 in
+        let mutable sum = #0.0 in
         for r = 0 to m - 1 do
-          sum <- sum +. (a.((r * n) + i) *. a.((r * n) + j))
+          let rr = r * n in
+          sum <- F.add sum (F.mul (F.of_float a.(rr + i)) (F.of_float a.(rr + j)))
         done;
-        gram.((i * n) + j) <- sum;
-        gram.((j * n) + i) <- sum
+        let v = F.to_float sum in
+        gram.((i * n) + j) <- v;
+        gram.((j * n) + i) <- v
       done
     done;
-    let evals, v = jacobi_sym_eigen gram n in
-    let s = Array.init k (fun r -> Float.sqrt evals.(r)) in
+    let evals, v = jacobi_sym_eigen_inplace gram n in
+    let s = Array.make k 0.0 in
+    for r = 0 to k - 1 do
+      s.(r) <- Float.sqrt evals.(r)
+    done;
     let s_floor = 1.0e-15 *. Float.max s.(0) 1.0e-30 in
     let vt = Array.make (k * n) 0.0 in
     let u = Array.make (m * k) 0.0 in
     for r = 0 to k - 1 do
+      let r_off = r * n in
       for c = 0 to n - 1 do
-        vt.((r * n) + c) <- v.((c * n) + r)
+        vt.(r_off + c) <- v.((c * n) + r)
       done;
       if s.(r) > s_floor
       then (
         let inv_s = 1.0 /. s.(r) in
         for i = 0 to m - 1 do
-          let mutable sum = 0.0 in
+          let ri = i * n in
+          let mutable sum = #0.0 in
           for c = 0 to n - 1 do
-            sum <- sum +. (a.((i * n) + c) *. v.((c * n) + r))
+            sum <- F.add sum (F.mul (F.of_float a.(ri + c)) (F.of_float v.((c * n) + r)))
           done;
-          u.((i * k) + r) <- sum *. inv_s
+          u.((i * k) + r) <- F.to_float sum *. inv_s
         done)
     done;
     u, s, vt, k)
@@ -253,49 +399,124 @@ let delta_rank sigmas abs_delta =
 
 let idx4 dims i0 i1 i2 i3 = (((((i0 * dims.(1)) + i1) * dims.(2)) + i2) * dims.(3)) + i3
 
-let unfold_4d data dims left_modes =
-  let is_left m = Array.exists (fun x -> x = m) left_modes in
-  let right_modes =
-    let mutable lst = [] in
-    for m = 3 downto 0 do
-      if not (is_left m) then lst <- m :: lst
-    done;
-    Array.of_list lst
-  in
-  let rows = Array.fold_left (fun acc m -> acc * dims.(m)) 1 left_modes in
-  let cols = Array.fold_left (fun acc m -> acc * dims.(m)) 1 right_modes in
-  let mat = Array.make (rows * cols) 0.0 in
-  let idx = Array.make 4 0 in
-  for i0 = 0 to dims.(0) - 1 do
-    idx.(0) <- i0;
-    for i1 = 0 to dims.(1) - 1 do
-      idx.(1) <- i1;
-      for i2 = 0 to dims.(2) - 1 do
-        idx.(2) <- i2;
-        for i3 = 0 to dims.(3) - 1 do
-          idx.(3) <- i3;
-          let mutable r = 0 in
-          for p = 0 to Array.length left_modes - 1 do
-            let m = left_modes.(p) in
-            r <- (r * dims.(m)) + idx.(m)
-          done;
-          let mutable c = 0 in
-          for p = 0 to Array.length right_modes - 1 do
-            let m = right_modes.(p) in
-            c <- (c * dims.(m)) + idx.(m)
-          done;
-          mat.((r * cols) + c) <- data.(idx4 dims i0 i1 i2 i3)
-        done
-      done
-    done
+let bipartition_svs_4d data dims left_modes =
+  let d0 = dims.(0) in
+  let d1 = dims.(1) in
+  let d2 = dims.(2) in
+  let d3 = dims.(3) in
+  let s3 = 1 in
+  let s2 = d3 in
+  let s1 = d2 * d3 in
+  let s0 = d1 * s1 in
+  let left_mask = Array.fold_left (fun acc m -> acc lor (1 lsl m)) 0 left_modes in
+  let dims_a = [| d0; d1; d2; d3 |] in
+  let strides_a = [| s0; s1; s2; s3 |] in
+  let n_l = Array.length left_modes in
+  let n_r = 4 - n_l in
+  let right_modes = Array.make n_r 0 in
+  let mutable rp = 0 in
+  for m = 0 to 3 do
+    if left_mask land (1 lsl m) = 0
+    then (
+      right_modes.(rp) <- m;
+      rp <- rp + 1)
   done;
-  mat, rows, cols
+  (* Compute flat offset tables for the left and right unfold modes so the Gram matrix
+     [A A^T] (when [rows <= cols]) or [A^T A] (when [rows > cols]) is built directly from
+     [data] in the exact same summation order as [unfold_4d] + [svd_thin], without
+     materializing the full [dense]-sized unfolded matrix, [U], or [V^T]. *)
+  let rows =
+    let mutable acc = 1 in
+    for i = 0 to n_l - 1 do
+      acc <- acc * dims_a.(left_modes.(i))
+    done;
+    acc
+  in
+  let cols =
+    let mutable acc = 1 in
+    for i = 0 to n_r - 1 do
+      acc <- acc * dims_a.(right_modes.(i))
+    done;
+    acc
+  in
+  let fill_offsets modes len =
+    let n_m = Array.length modes in
+    let offs = Array.make len 0 in
+    let idx = Array.make n_m 0 in
+    for k = 0 to len - 1 do
+      let mutable o = 0 in
+      for p = 0 to n_m - 1 do
+        o <- o + (idx.(p) * strides_a.(modes.(p)))
+      done;
+      offs.(k) <- o;
+      let mutable p = n_m - 1 in
+      let mutable carry = true in
+      while p >= 0 && carry do
+        let next = idx.(p) + 1 in
+        if next < dims_a.(modes.(p))
+        then (
+          idx.(p) <- next;
+          carry <- false)
+        else (
+          idx.(p) <- 0;
+          p <- p - 1)
+      done
+    done;
+    offs
+  in
+  let row_offs = fill_offsets left_modes rows in
+  let col_offs = fill_offsets right_modes cols in
+  let evals =
+    if rows <= cols
+    then (
+      let gram = Array.make (rows * rows) 0.0 in
+      for i = 0 to rows - 1 do
+        let ro_i = row_offs.(i) in
+        for j = i to rows - 1 do
+          let ro_j = row_offs.(j) in
+          let mutable sum = F.of_float 0.0 in
+          for c = 0 to cols - 1 do
+            let co = col_offs.(c) in
+            sum
+            <- F.add
+                 sum
+                 (F.mul (F.of_float data.(ro_i + co)) (F.of_float data.(ro_j + co)))
+          done;
+          let v = F.to_float sum in
+          gram.((i * rows) + j) <- v;
+          gram.((j * rows) + i) <- v
+        done
+      done;
+      jacobi_sym_eigen_evals_inplace gram rows)
+    else (
+      let gram = Array.make (cols * cols) 0.0 in
+      for i = 0 to cols - 1 do
+        let co_i = col_offs.(i) in
+        for j = i to cols - 1 do
+          let co_j = col_offs.(j) in
+          let mutable sum = F.of_float 0.0 in
+          for r = 0 to rows - 1 do
+            let ro = row_offs.(r) in
+            sum
+            <- F.add
+                 sum
+                 (F.mul (F.of_float data.(ro + co_i)) (F.of_float data.(ro + co_j)))
+          done;
+          let v = F.to_float sum in
+          gram.((i * cols) + j) <- v;
+          gram.((j * cols) + i) <- v
+        done
+      done;
+      jacobi_sym_eigen_evals_inplace gram cols)
+  in
+  for r = 0 to Array.length evals - 1 do
+    evals.(r) <- Float.sqrt evals.(r)
+  done;
+  evals
 ;;
 
 let bipartition_eps_rank_4d data dims left_modes rel_eps =
-  let mat, rows, cols = unfold_4d data dims left_modes in
-  let _, s, _, _ = svd_thin mat ~m:rows ~n:cols in
-  eps_rank s rel_eps
+  eps_rank (bipartition_svs_4d data dims left_modes) rel_eps
 ;;
 
 let total_crofton_price_4d data dims rel_eps =
@@ -344,7 +565,7 @@ let mode_mul_4d data dims ~axis mat =
   out
 ;;
 
-let unique_tt_perms_4d () =
+let unique_tt_perms_4d_tbl =
   let mutable out = [] in
   for a = 0 to 3 do
     for b = 0 to 3 do
@@ -361,22 +582,35 @@ let unique_tt_perms_4d () =
   Array.of_list (List.rev out)
 ;;
 
+let unique_tt_perms_4d () = unique_tt_perms_4d_tbl
 let mask_of_modes modes = Array.fold_left (fun acc m -> acc lor (1 lsl m)) 0 modes
 
 let permute_4d data dims perm =
-  let dp = [| dims.(perm.(0)); dims.(perm.(1)); dims.(perm.(2)); dims.(perm.(3)) |] in
+  let dp0 = dims.(perm.(0)) in
+  let dp1 = dims.(perm.(1)) in
+  let dp2 = dims.(perm.(2)) in
+  let dp3 = dims.(perm.(3)) in
+  let dp = [| dp0; dp1; dp2; dp3 |] in
+  let s3 = 1 in
+  let s2 = dims.(3) in
+  let s1 = dims.(2) * s2 in
+  let s0 = dims.(1) * s1 in
+  let strides = [| s0; s1; s2; s3 |] in
+  let st0 = strides.(perm.(0)) in
+  let st1 = strides.(perm.(1)) in
+  let st2 = strides.(perm.(2)) in
+  let st3 = strides.(perm.(3)) in
   let out = Array.make (Array.length data) 0.0 in
-  let idx = Array.make 4 0 in
-  for i0 = 0 to dp.(0) - 1 do
-    idx.(perm.(0)) <- i0;
-    for i1 = 0 to dp.(1) - 1 do
-      idx.(perm.(1)) <- i1;
-      for i2 = 0 to dp.(2) - 1 do
-        idx.(perm.(2)) <- i2;
-        for i3 = 0 to dp.(3) - 1 do
-          idx.(perm.(3)) <- i3;
-          let dst = idx4 dp i0 i1 i2 i3 in
-          out.(dst) <- data.(idx4 dims idx.(0) idx.(1) idx.(2) idx.(3))
+  let mutable dst = 0 in
+  for i0 = 0 to dp0 - 1 do
+    let o0 = i0 * st0 in
+    for i1 = 0 to dp1 - 1 do
+      let o1 = o0 + (i1 * st1) in
+      for i2 = 0 to dp2 - 1 do
+        let o2 = o1 + (i2 * st2) in
+        for i3 = 0 to dp3 - 1 do
+          out.(dst) <- data.(o2 + (i3 * st3));
+          dst <- dst + 1
         done
       done
     done
@@ -443,46 +677,70 @@ let reconstruct_tt_4d (c0, c1, c2, c3) ranks perm dims_orig dp =
   let r1, r2, r3 = ranks.(0), ranks.(1), ranks.(2) in
   let t01 = Array.make (d0 * d1 * r2) 0.0 in
   for i0 = 0 to d0 - 1 do
+    let c0_off = i0 * r1 in
     for i1 = 0 to d1 - 1 do
       let dst_row = ((i0 * d1) + i1) * r2 in
       for b = 0 to r2 - 1 do
-        let mutable sum = 0.0 in
+        let mutable sum = #0.0 in
         for a = 0 to r1 - 1 do
-          sum <- sum +. (c0.((i0 * r1) + a) *. c1.((((a * d1) + i1) * r2) + b))
+          sum
+          <- F.add
+               sum
+               (F.mul
+                  (F.of_float c0.(c0_off + a))
+                  (F.of_float c1.((((a * d1) + i1) * r2) + b)))
         done;
-        t01.(dst_row + b) <- sum
+        t01.(dst_row + b) <- F.to_float sum
       done
     done
   done;
-  let t23 = Array.make (r2 * d2 * d3) 0.0 in
+  let d23 = d2 * d3 in
+  let t23 = Array.make (r2 * d23) 0.0 in
   for b = 0 to r2 - 1 do
+    let b_t23 = b * d23 in
     for i2 = 0 to d2 - 1 do
+      let c2_off = ((b * d2) + i2) * r3 in
+      let row_t23 = b_t23 + (i2 * d3) in
       for i3 = 0 to d3 - 1 do
-        let mutable sum = 0.0 in
+        let mutable sum = #0.0 in
         for c = 0 to r3 - 1 do
-          sum <- sum +. (c2.((((b * d2) + i2) * r3) + c) *. c3.((c * d3) + i3))
+          sum
+          <- F.add
+               sum
+               (F.mul (F.of_float c2.(c2_off + c)) (F.of_float c3.((c * d3) + i3)))
         done;
-        t23.((b * d2 * d3) + (i2 * d3) + i3) <- sum
+        t23.(row_t23 + i3) <- F.to_float sum
       done
     done
   done;
-  let out = Array.make (Array.length t01 / r2 * d2 * d3) 0.0 in
-  let idx_o = Array.make 4 0 in
+  let s3 = 1 in
+  let s2 = dims_orig.(3) in
+  let s1 = dims_orig.(2) * s2 in
+  let s0 = dims_orig.(1) * s1 in
+  let orig_strides = [| s0; s1; s2; s3 |] in
+  let st0 = orig_strides.(perm.(0)) in
+  let st1 = orig_strides.(perm.(1)) in
+  let st2 = orig_strides.(perm.(2)) in
+  let st3 = orig_strides.(perm.(3)) in
+  let out = Array.make (d0 * d1 * d23) 0.0 in
   for i0 = 0 to d0 - 1 do
-    idx_o.(perm.(0)) <- i0;
+    let o0 = i0 * st0 in
     for i1 = 0 to d1 - 1 do
-      idx_o.(perm.(1)) <- i1;
+      let o1 = o0 + (i1 * st1) in
       let row01 = ((i0 * d1) + i1) * r2 in
       for i2 = 0 to d2 - 1 do
-        idx_o.(perm.(2)) <- i2;
+        let o2 = o1 + (i2 * st2) in
+        let col_base = i2 * d3 in
         for i3 = 0 to d3 - 1 do
-          idx_o.(perm.(3)) <- i3;
-          let col23 = (i2 * d3) + i3 in
-          let mutable sum = 0.0 in
+          let col23 = col_base + i3 in
+          let mutable sum = #0.0 in
           for b = 0 to r2 - 1 do
-            sum <- sum +. (t01.(row01 + b) *. t23.((b * d2 * d3) + col23))
+            sum
+            <- F.add
+                 sum
+                 (F.mul (F.of_float t01.(row01 + b)) (F.of_float t23.((b * d23) + col23)))
           done;
-          out.(idx4 dims_orig idx_o.(0) idx_o.(1) idx_o.(2) idx_o.(3)) <- sum
+          out.(o2 + (i3 * st3)) <- F.to_float sum
         done
       done
     done
@@ -495,23 +753,32 @@ let count_mono_violations dims s0_order orig rec_f =
   if n_s0 < 2
   then 0
   else (
+    let s0_offs = Array.make n_s0 0 in
+    for k = 0 to n_s0 - 1 do
+      s0_offs.(k) <- s0_order.(k) * n_g
+    done;
+    let stride_t = n_s0 * n_g in
+    let stride_rx = n_t * stride_t in
     let mutable violations = 0 in
     for rx = 0 to n_rx - 1 do
+      let rx_off = rx * stride_rx in
       for t = 0 to n_t - 1 do
+        let rxt_off = rx_off + (t * stride_t) in
         for g = 0 to n_g - 1 do
+          let base = rxt_off + g in
           let mutable inc = true in
           let mutable dec = true in
           for k = 0 to n_s0 - 2 do
-            let a = orig.(idx4 dims rx t s0_order.(k) g) in
-            let b = orig.(idx4 dims rx t s0_order.(k + 1) g) in
+            let a = orig.(base + s0_offs.(k)) in
+            let b = orig.(base + s0_offs.(k + 1)) in
             if b < a -. 1.0e-12 then inc <- false;
             if b > a +. 1.0e-12 then dec <- false
           done;
           if inc || dec
           then
             for k = 0 to n_s0 - 2 do
-              let a = rec_f.(idx4 dims rx t s0_order.(k) g) in
-              let b = rec_f.(idx4 dims rx t s0_order.(k + 1) g) in
+              let a = rec_f.(base + s0_offs.(k)) in
+              let b = rec_f.(base + s0_offs.(k + 1)) in
               if inc && b < a -. 1.0e-9 then violations <- violations + 1;
               if dec && b > a +. 1.0e-9 then violations <- violations + 1
             done
@@ -523,14 +790,12 @@ let count_mono_violations dims s0_order orig rec_f =
 
 (* - public functions section - *)
 
-let pav_increasing y =
-  let n = Array.length y in
-  if n <= 1
-  then Array.copy y
+let[@zero_alloc] pav_increasing_into ~vals ~wts ~cnts ~out y n =
+  if n <= 0
+  then ()
+  else if n = 1
+  then out.(0) <- y.(0)
   else (
-    let vals = Array.make n 0.0 in
-    let wts = Array.make n 0.0 in
-    let cnts = Array.make n 0 in
     let mutable top = -1 in
     for i = 0 to n - 1 do
       top <- top + 1;
@@ -546,7 +811,6 @@ let pav_increasing y =
         top <- top - 1
       done
     done;
-    let out = Array.make n 0.0 in
     let mutable pos = 0 in
     for b = 0 to top do
       let v = vals.(b) in
@@ -554,32 +818,70 @@ let pav_increasing y =
         out.(pos) <- v;
         pos <- pos + 1
       done
-    done;
+    done)
+;;
+
+let pav_increasing y =
+  let n = Array.length y in
+  if n <= 1
+  then Array.copy y
+  else (
+    let vals = Array.make n 0.0 in
+    let wts = Array.make n 0.0 in
+    let cnts = Array.make n 0 in
+    let out = Array.make n 0.0 in
+    pav_increasing_into ~vals ~wts ~cnts ~out y n;
     out)
 ;;
 
 let pav_decreasing y =
-  let neg = Array.map (fun x -> -.x) y in
-  Array.map (fun x -> -.x) (pav_increasing neg)
+  let n = Array.length y in
+  if n <= 1
+  then Array.copy y
+  else (
+    let neg = Array.make n 0.0 in
+    for i = 0 to n - 1 do
+      neg.(i) <- -.y.(i)
+    done;
+    let vals = Array.make n 0.0 in
+    let wts = Array.make n 0.0 in
+    let cnts = Array.make n 0 in
+    let out = Array.make n 0.0 in
+    pav_increasing_into ~vals ~wts ~cnts ~out neg n;
+    for i = 0 to n - 1 do
+      out.(i) <- -.out.(i)
+    done;
+    out)
 ;;
 
-let project_monotone_sigma0 dims s0_order orig rec_f =
+let project_monotone_sigma0_inplace dims s0_order orig out =
   let n_rx, n_t, n_s0, n_g = dims.(0), dims.(1), dims.(2), dims.(3) in
-  let out = Array.copy rec_f in
-  if n_s0 < 2
-  then out
-  else (
+  if n_s0 >= 2
+  then (
+    let s0_offs = Array.make n_s0 0 in
+    for k = 0 to n_s0 - 1 do
+      s0_offs.(k) <- s0_order.(k) * n_g
+    done;
+    let stride_t = n_s0 * n_g in
+    let stride_rx = n_t * stride_t in
     let slice_orig = Array.make n_s0 0.0 in
     let slice_rec = Array.make n_s0 0.0 in
+    let vals = Array.make n_s0 0.0 in
+    let wts = Array.make n_s0 0.0 in
+    let cnts = Array.make n_s0 0 in
+    let pav_out = Array.make n_s0 0.0 in
     for rx = 0 to n_rx - 1 do
+      let rx_off = rx * stride_rx in
       for t = 0 to n_t - 1 do
+        let rxt_off = rx_off + (t * stride_t) in
         for g = 0 to n_g - 1 do
+          let base = rxt_off + g in
           let mutable inc = true in
           let mutable dec = true in
           let mutable lo_o = Float.infinity in
           let mutable hi_o = Float.neg_infinity in
           for k = 0 to n_s0 - 1 do
-            let idx = idx4 dims rx t s0_order.(k) g in
+            let idx = base + s0_offs.(k) in
             let vo = orig.(idx) in
             slice_orig.(k) <- vo;
             slice_rec.(k) <- out.(idx);
@@ -590,34 +892,70 @@ let project_monotone_sigma0 dims s0_order orig rec_f =
             if slice_orig.(k + 1) < slice_orig.(k) -. 1.0e-12 then inc <- false;
             if slice_orig.(k + 1) > slice_orig.(k) +. 1.0e-12 then dec <- false
           done;
-          let projected =
-            if inc
-            then Some (pav_increasing slice_rec)
-            else if dec
-            then Some (pav_decreasing slice_rec)
-            else None
-          in
-          match projected with
-          | None -> ()
-          | Some p ->
+          if inc
+          then (
+            pav_increasing_into ~vals ~wts ~cnts ~out:pav_out slice_rec n_s0;
             for k = 0 to n_s0 - 1 do
-              let v = Float.max lo_o (Float.min hi_o p.(k)) in
-              out.(idx4 dims rx t s0_order.(k) g) <- v
-            done
+              let v = Float.max lo_o (Float.min hi_o pav_out.(k)) in
+              out.(base + s0_offs.(k)) <- v
+            done)
+          else if dec
+          then (
+            for k = 0 to n_s0 - 1 do
+              slice_rec.(k) <- -.slice_rec.(k)
+            done;
+            pav_increasing_into ~vals ~wts ~cnts ~out:pav_out slice_rec n_s0;
+            for k = 0 to n_s0 - 1 do
+              let v = Float.max lo_o (Float.min hi_o (-.pav_out.(k))) in
+              out.(base + s0_offs.(k)) <- v
+            done)
         done
       done
+    done)
+;;
+
+let project_monotone_sigma0 dims s0_order orig rec_f =
+  let out = Array.copy rec_f in
+  project_monotone_sigma0_inplace dims s0_order orig out;
+  out
+;;
+
+let sorted_sigma0_order_arr (sigma0_grid_b : Units.barn Units.qty array) =
+  let n_s0 = Int.max 1 (Array.length sigma0_grid_b) in
+  let order = Array.make n_s0 0 in
+  let vals = Array.make n_s0 0.0 in
+  for i = 0 to n_s0 - 1 do
+    order.(i) <- i;
+    vals.(i) <- Units.to_float sigma0_grid_b.(i)
+  done;
+  for i = 1 to n_s0 - 1 do
+    let kv = vals.(i) in
+    let ki = order.(i) in
+    let mutable j = i - 1 in
+    while j >= 0 && vals.(j) > kv do
+      vals.(j + 1) <- vals.(j);
+      order.(j + 1) <- order.(j);
+      j <- j - 1
     done;
-    out)
+    vals.(j + 1) <- kv;
+    order.(j + 1) <- ki
+  done;
+  order
 ;;
 
-let sorted_sigma0_order (b : Types.bundle) =
-  let n_s0 = Int.max 1 (Array.length b.meta.sigma0_grid_b) in
-  let pairs = Array.init n_s0 (fun i -> Units.to_float b.meta.sigma0_grid_b.(i), i) in
-  Array.sort (fun (a, _) (c, _) -> Float.compare a c) pairs;
-  Array.map snd pairs
+let sorted_sigma0_order (b : Types.bundle) = sorted_sigma0_order_arr b.meta.sigma0_grid_b
+
+let bipartition_masks_4d =
+  [| [| 0 |]; [| 1 |]; [| 2 |]; [| 3 |]; [| 0; 1 |]; [| 0; 2 |]; [| 0; 3 |] |]
 ;;
 
-let compress_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data) =
+let compress_bondarenko_4d_cached
+  ~s0_order
+  ~svs_opt
+  ~rel_eps
+  (b : Types.bundle)
+  (nuc : Types.nuclide_data)
+  =
   let n_rx = Int.max 1 (Array.length b.meta.rx_ss_names) in
   let n_t = Int.max 1 (Array.length b.meta.temperature_grid_k) in
   let n_s0 = Int.max 1 (Array.length b.meta.sigma0_grid_b) in
@@ -644,12 +982,14 @@ let compress_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data
     Dense_fallback { data = Array.copy nuc.f_factors; report })
   else (
     let rank_tbl = Array.make 16 1 in
-    let masks =
-      [| [| 0 |]; [| 1 |]; [| 2 |]; [| 3 |]; [| 0; 1 |]; [| 0; 2 |]; [| 0; 3 |] |]
-    in
-    for i = 0 to Array.length masks - 1 do
-      let m = mask_of_modes masks.(i) in
-      let r = bipartition_eps_rank_4d nuc.f_factors dims masks.(i) rel_eps in
+    for i = 0 to Array.length bipartition_masks_4d - 1 do
+      let modes = bipartition_masks_4d.(i) in
+      let m = mask_of_modes modes in
+      let r =
+        match svs_opt with
+        | Some svs -> eps_rank svs.(i) rel_eps
+        | None -> bipartition_eps_rank_4d nuc.f_factors dims modes rel_eps
+      in
       rank_tbl.(m) <- r;
       rank_tbl.(15 lxor m) <- r
     done;
@@ -682,9 +1022,8 @@ let compress_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data
     let accepted =
       Float.of_int actual_params /. Float.of_int (Int.max 1 dense) <= anti_bloat_ratio_cap
     in
-    let s0_order = sorted_sigma0_order b in
-    let rec_raw = reconstruct_tt_4d cores ranks best_perm dims dp in
-    let rec_f = project_monotone_sigma0 dims s0_order nuc.f_factors rec_raw in
+    let rec_f = reconstruct_tt_4d cores ranks best_perm dims dp in
+    project_monotone_sigma0_inplace dims s0_order nuc.f_factors rec_f;
     let mutable max_rel_err = 0.0 in
     for i = 0 to dense - 1 do
       let orig = nuc.f_factors.(i) in
@@ -711,16 +1050,19 @@ let compress_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data
     else Dense_fallback { data = Array.copy nuc.f_factors; report })
 ;;
 
+let compress_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data) =
+  let s0_order = sorted_sigma0_order b in
+  compress_bondarenko_4d_cached ~s0_order ~svs_opt:None ~rel_eps b nuc
+;;
+
 let reconstruct_bondarenko_4d ~sigma0_grid_b orig = function
   | Dense_fallback { data; _ } -> Array.copy data
   | Tt { cores; ranks; perm; dims; _ } ->
     let dp = [| dims.(perm.(0)); dims.(perm.(1)); dims.(perm.(2)); dims.(perm.(3)) |] in
-    let rec_raw = reconstruct_tt_4d cores ranks perm dims dp in
-    let n_s0 = Int.max 1 (Array.length sigma0_grid_b) in
-    let pairs = Array.init n_s0 (fun i -> Units.to_float sigma0_grid_b.(i), i) in
-    Array.sort (fun (a, _) (c, _) -> Float.compare a c) pairs;
-    let s0_order = Array.map snd pairs in
-    project_monotone_sigma0 dims s0_order orig rec_raw
+    let rec_f = reconstruct_tt_4d cores ranks perm dims dp in
+    let s0_order = sorted_sigma0_order_arr sigma0_grid_b in
+    project_monotone_sigma0_inplace dims s0_order orig rec_f;
+    rec_f
 ;;
 
 let analyze_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data) =
@@ -729,12 +1071,42 @@ let analyze_bondarenko_4d ~rel_eps (b : Types.bundle) (nuc : Types.nuclide_data)
 ;;
 
 let analyze_bundle ~tolerances (b : Types.bundle) =
+  let s0_order = sorted_sigma0_order b in
+  let n_tols = Array.length tolerances in
+  let n_nucs = Array.length b.nuclides in
+  let n_rx = Int.max 1 (Array.length b.meta.rx_ss_names) in
+  let n_t = Int.max 1 (Array.length b.meta.temperature_grid_k) in
+  let n_s0 = Int.max 1 (Array.length b.meta.sigma0_grid_b) in
+  let n_g = Int.max 1 (Array.length b.meta.energy_bounds_ev - 1) in
+  let dims = [| n_rx; n_t; n_s0; n_g |] in
+  let dense = n_rx * n_t * n_s0 * n_g in
+  (* Compute the 7 bipartition singular-value spectra once per nuclide and reuse them
+     across all tolerances (avoids repeating 7 Gram + Jacobi passes per tolerance). *)
+  let svs_by_nuc =
+    if n_tols <= 1
+    then [||]
+    else
+      Array.init n_nucs (fun ni ->
+        let nuc = b.nuclides.(ni) in
+        if Array.length nuc.f_factors <> dense || dense = 0
+        then None
+        else
+          Some
+            (Array.map
+               (fun modes -> bipartition_svs_4d nuc.f_factors dims modes)
+               bipartition_masks_4d))
+  in
   let mutable bond = [] in
-  for ti = 0 to Array.length tolerances - 1 do
+  for ti = 0 to n_tols - 1 do
     let rel_eps = tolerances.(ti) in
-    for ni = 0 to Array.length b.nuclides - 1 do
+    for ni = 0 to n_nucs - 1 do
       let nuc = b.nuclides.(ni) in
-      bond <- analyze_bondarenko_4d ~rel_eps b nuc :: bond
+      let svs_opt = if n_tols <= 1 then None else svs_by_nuc.(ni) in
+      let report =
+        match compress_bondarenko_4d_cached ~s0_order ~svs_opt ~rel_eps b nuc with
+        | Tt { report; _ } | Dense_fallback { report; _ } -> report
+      in
+      bond <- report :: bond
     done
   done;
   { library_id = b.meta.library_id; bondarenko = List.rev bond }
@@ -745,20 +1117,27 @@ let format_csv (rep : bundle_atg_report) =
   Buffer.add_string
     buf
     "kind,zai,rel_eps,perm,ranks,dense_params,compressed_params,ratio,accepted,max_rel_err,mono_violations\n";
+  let add_int_array buf arr =
+    for i = 0 to Array.length arr - 1 do
+      if i > 0 then Buffer.add_char buf ' ';
+      Buffer.add_string buf (string_of_int arr.(i))
+    done
+  in
   List.iter
     (fun r ->
-      let perm_s =
-        String.concat " " (Array.to_list (Array.map string_of_int r.best_perm))
-      in
-      let rank_s = String.concat " " (Array.to_list (Array.map string_of_int r.ranks)) in
+      Buffer.add_string buf "bondarenko_4d,";
+      Buffer.add_string buf (string_of_int r.zai);
+      Buffer.add_char buf ',';
+      Buffer.add_string buf (Printf.sprintf "%.1e" r.rel_eps);
+      Buffer.add_string buf ",\"[";
+      add_int_array buf r.best_perm;
+      Buffer.add_string buf "]\",\"[";
+      add_int_array buf r.ranks;
+      Buffer.add_string buf "]\",";
       Buffer.add_string
         buf
         (Printf.sprintf
-           "bondarenko_4d,%d,%.1e,\"[%s]\",\"[%s]\",%d,%d,%.3f,%b,%.3e,%d\n"
-           r.zai
-           r.rel_eps
-           perm_s
-           rank_s
+           "%d,%d,%.3f,%b,%.3e,%d\n"
            r.dense_params
            r.compressed_params
            r.compression_ratio

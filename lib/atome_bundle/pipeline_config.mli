@@ -62,10 +62,12 @@ type build_config =
 
 (* - constants section - *)
 
+(** Standard ANSI/ANS-5.1 23-group decay-heat exponential coefficients. *)
 val default_ans51_decay_heat : decay_heat_metadata
 
 (* - functions section - *)
 
+(** Loads and validates a bundle build configuration from a JSON file path. *)
 val load_build_config_json
   :  ?log:Atome_log.t
   -> string

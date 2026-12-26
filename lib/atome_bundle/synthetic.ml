@@ -24,15 +24,14 @@ let default_rx_ss_names = [| "total"; "capture"; "fission"; "elastic"; "p1_trans
 
 (** Standard 8-group JEFF-3.3 delayed neutron precursor decay constants [s^-1]. *)
 let jeff_delayed_lambda =
-  Array.map
-    Units.s_inv
+  Units.s_inv_array
     [| 0.01246; 0.02829; 0.04252; 0.13304; 0.29247; 0.66649; 1.63478; 3.55460 |]
 ;;
 
 (** Synthetic self-shielding temperatures [K] and dilution grid [barn]. *)
-let default_temp_grid = Array.map Units.kelvin [| 293.6; 600.0; 900.0; 1200.0 |]
+let default_temp_grid = Units.kelvin_array [| 293.6; 600.0; 900.0; 1200.0 |]
 
-let default_s0_grid = Array.map Units.barn [| 1.0e4; 1.0e3; 1.0e2; 1.0e1 |]
+let default_s0_grid = Units.barn_array [| 1.0e4; 1.0e3; 1.0e2; 1.0e1 |]
 
 (* - functions section - *)
 
@@ -252,7 +251,7 @@ let make_two_group_analytic () : bundle =
       ; njoy_version = "2016.78"
       ; openmc_version = "0.15.0"
       ; hdf5_version = Hdf5.libversion ()
-      ; energy_bounds_ev = Array.map Units.ev [| 1.964e7; 1.0e5; 1.0e-5 |]
+      ; energy_bounds_ev = Units.ev_array [| 1.964e7; 1.0e5; 1.0e-5 |]
       ; delayed_lambda_s_inv = jeff_delayed_lambda
       ; legendre_order_max = 3
       ; allow_upscatter = false
@@ -420,7 +419,7 @@ let make_ecco33_smoke () : bundle =
       ; njoy_version = "2016.78"
       ; openmc_version = "0.15.0"
       ; hdf5_version = Hdf5.libversion ()
-      ; energy_bounds_ev = Array.map Units.ev ecco33_bounds_ev
+      ; energy_bounds_ev = Units.ev_array ecco33_bounds_ev
       ; delayed_lambda_s_inv = jeff_delayed_lambda
       ; legendre_order_max = 3
       ; allow_upscatter = false

@@ -25,15 +25,27 @@ type ingest_outcome =
 
 (* - constants section - *)
 
+(** Default 8-group JEFF-3.3 delayed-neutron precursor decay constants [s^-1]. *)
 val jeff_default_delayed_lambda : Units.s_inv Units.qty array
 
 (* - functions section - *)
 
+(** Elapsed wall-clock milliseconds since monotonic/Unix timestamp [t0]. *)
 val elapsed_ms : float -> float
+
+(** Default radiative-capture Q-value [eV] for common structural/fuel ZAIs. *)
 val default_kappa_capture_ev : int -> float option
+
+(** Deterministic SHA-256 provenance digest over [(tag, path)] input pairs. *)
 val hash_input_provenance : (string * string) list -> string
+
+(** Converts an [Atome_endf.Gendf.csr_scatter] matrix to [Types.csr_matrix]. *)
 val gendf_csr_to_bundle : Gendf.csr_scatter -> csr_matrix
+
+(** Returns an empty [g x g] CSR matrix with zero nonzeros. *)
 val empty_diag_csr : int -> csr_matrix
+
+(** True iff reaction [rx_name] has any strictly positive cross section across [g] groups. *)
 val has_positive_xs : Gendf.gendf_nuclide -> int -> string -> bool
 
 (** Portable worker entrypoint invoked from [Par.map_with_main]. *)
@@ -44,6 +56,7 @@ val run_ingest_task
   -> ingest_outcome * Atome_log.Entry.t list
   @@ portable
 
+(** Replays worker log buffers in deterministic input order and extracts typed outcomes. *)
 val replay_category
   :  log:Atome_log.t
   -> (ingest_outcome * Atome_log.Entry.t list, exn) result array
@@ -52,18 +65,23 @@ val replay_category
   -> (ingest_outcome -> ('a list, Atome_error.App.t) result)
   -> ('a list, Atome_error.App.t) result
 
+(** Extracts parsed GENDF nuclides from an [ingest_outcome]. *)
 val gendf_of : ingest_outcome -> (Gendf.gendf_nuclide list, Atome_error.App.t) result
 
+(** Extracts parsed [MF=1/MT=458] fission-energy records from an [ingest_outcome]. *)
 val fission_energy_of
   :  ingest_outcome
   -> (Mf1_mt458.fission_energy list, Atome_error.App.t) result
 
+(** Extracts parsed [MF=8/MT=457] decay records from an [ingest_outcome]. *)
 val decay_of : ingest_outcome -> (Mf8_mt457.decay_data list, Atome_error.App.t) result
 
+(** Extracts parsed [MF=8/MT=454/459] yield tables from an [ingest_outcome]. *)
 val yields_of
   :  ingest_outcome
   -> (Mf8_mt454_459.yield_table list, Atome_error.App.t) result
 
+(** Assembles per-nuclide transmutation branching arrays from build-config entries. *)
 val build_transmutation_for_nuclide
   :  zai:int
   -> gn:Gendf.gendf_nuclide
@@ -71,6 +89,7 @@ val build_transmutation_for_nuclide
   -> Pipeline_config.transmutation_entry_cfg list
   -> (transmutation_branching, Atome_error.Pipeline.t) result
 
+(** Collapses per-region fine-group inverse neutron velocities onto [target_bounds]. *)
 val compute_region_coarse_inv_vel
   :  fine_bounds:Units.ev Units.qty array
   -> target_bounds:Units.ev Units.qty array
@@ -80,15 +99,18 @@ val compute_region_coarse_inv_vel
   -> base_inv_vel:float array
   -> (float array, Atome_error.Pipeline.t) result
 
+(** Scans ENDF files to build a [(MAT, LISO)] isomer lookup list. *)
 val collect_mat_liso_from_endf_files
   :  string list
   -> ((int * int) list, Atome_error.App.t) result
 
+(** Verifies all ingested GENDF nuclides share identical energy, T, and [sigma0] grids. *)
 val check_gnuc_grid_compatibility
   :  Gendf.gendf_nuclide
   -> Gendf.gendf_nuclide list
   -> (unit, Atome_error.Pipeline.t) result
 
+(** Ingests and assembles Schema 2.0.0 multigroup covariances for the configured nuclides. *)
 val build_covariances
   :  log:Atome_log.t
   -> Pipeline_config.build_config

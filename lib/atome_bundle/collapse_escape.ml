@@ -7,8 +7,8 @@ module F = Stdlib_upstream_compatible.Float_u
 
 (* - constants section - *)
 
-(** Natural-Na atomic density at 720 K [atom/b-cm], matching
-    [service_b/crates/atome-cli/src/sfr_bench.rs]. *)
+(** Natural-Na atomic density at 720 K [atom/b-cm], matching [atome-nuclear]'s
+    [sfr_bench.rs]. *)
 let spx_n_na_pure_720k = 0.022185634558
 
 (** Constructs one Superphénix 1 homogenized mixture (in [atom/b-cm]) with 316Ti steel and
@@ -66,9 +66,9 @@ let make_spx_mixture
 ;;
 
 (** Default Superphénix 1 homogenized inner-core MOX atom densities [at/b-cm] matching
-    [service_b/crates/atome-cli/src/sfr_bench.rs::density_for_spx_region_in_bundle] (95.5%
-    TD MOX, 15.70% Pu+Am, 316Ti steel, 720 K sodium). Used by
-    [solve_slowing_down_spectrum] when no custom mixture is provided. *)
+    [atome-nuclear]'s [sfr_bench.rs::density_for_spx_region_in_bundle] (95.5% TD MOX,
+    15.70% Pu+Am, 316Ti steel, 720 K sodium). Used by [solve_slowing_down_spectrum] when
+    no custom mixture is provided. *)
 let default_spx_ic_mox_mixture : (int * float) list =
   make_spx_mixture
     ~u235:0.0000177
@@ -139,7 +139,7 @@ let spx_mox_regions = [ "ic_mox"; "oc_mox" ]
 let spx_fuel_zone_regions = [ "ic_mox"; "oc_mox"; "rad_blanket"; "ax_blanket" ]
 
 (** Fuel temperatures [K] of the temperature branches. The nominal data (900 K) is the
-    fourth point; Service B interpolates in [ln T] between neighbouring points. *)
+    fourth point; [atome-nuclear] interpolates in [ln T] between neighbouring points. *)
 let spx_branch_temperatures_k = [ 600.0; 1500.0; 2500.0 ]
 
 (* - types section - *)

@@ -4,5 +4,5 @@
 
 (executable
  (name main)
- (public_name atome_service_a)
+ (public_name atome-ndgen)
  (libraries atome_bundle))

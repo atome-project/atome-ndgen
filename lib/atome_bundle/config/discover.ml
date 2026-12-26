@@ -44,9 +44,9 @@ let () =
       | None ->
         let cc = Option.value (C.ocaml_config_var c "c_compiler") ~default:"cc" in
         C.die
-          "Service A's HDF5 stubs are C23 and %S compiles neither -std=c23 nor -std=c2x \
-           with constexpr / nullptr / {} initializers: use GCC >= 13 or Clang >= 18 \
-           (create the opam switch with CC=<that compiler>)."
+          "atome-ndgen's HDF5 stubs are C23 and %S compiles neither -std=c23 nor \
+           -std=c2x with constexpr / nullptr / {} initializers: use GCC >= 13 or Clang \
+           >= 18 (create the opam switch with CC=<that compiler>)."
           cc
     in
     let default : C.Pkg_config.package_conf =

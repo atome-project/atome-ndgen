@@ -2,8 +2,20 @@
 
 (** ENDF-6 / GENDF fixed-format record layer (80-column cards, CONT and LIST records).
 
-    Every value is [portable]: parsers may run safely on parallel domains, and hot parsing
-    predicates satisfy the compiler's [@zero_alloc] contract. *)
+    Every value is [portable]: parsers may run safely on parallel domains.
+
+    Memory & performance architecture:
+    - [tape] uses a zero-copy struct-of-arrays layout (one raw source [string] plus flat
+      [int array] line-offset and [MAT/MF/MT] tag tables) instead of slicing per-card
+      strings on the heap.
+    - Hot float/int scanners ([fast_endf_float], [fast_int_field],
+      [store_float_field_fast]) are compiler-checked [[@zero_alloc]], returning unboxed
+      [float#] via Clinger's exact 15-digit / [10^0..10^22] fast path and writing directly
+      into flat [float array] buffers; rare Fortran/edge cases fall back to
+      [parse_endf_float_reference].
+    - Every unchecked byte/array access in the implementation is bracketed by an explicit
+      [SAFETY:] invariant verified against pre-checked lengths and exercised by [QCheck]
+      arbitrary-byte fuzzing. *)
 
 open Atome_units
 
@@ -74,9 +86,13 @@ val parse_card : string -> (card, Atome_error.Endf_record.t) result
 (** Splits a tape into cards, skipping blank lines. *)
 val read_cards : string -> (card array, Atome_error.Endf_record.t) result
 
+(** Reads an entire file into a byte string. *)
 val read_file_string : string -> string
+
+(** Parses one [card] into a typed ENDF-6 [CONT] record. *)
 val parse_cont : card -> (cont, Atome_error.Endf_record.t) result
 
+(** Converts an ENDF [(ZA, LISO)] pair into a validated canonical [Nuclide_id.t]. *)
 val za_liso_to_nuclide_id
   :  za:int
   -> liso:int

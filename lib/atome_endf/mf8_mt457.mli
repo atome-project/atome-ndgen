@@ -38,16 +38,19 @@ val classify_rtyp
   -> rfs:int
   -> (int * int, Atome_error.Mf8_mt457.rtyp_error) result
 
+(** Parses [MF=8/MT=457] radioactive decay sections from a card array. *)
 val parse_cards
   :  ?log:Atome_log.t
   -> Endf_record.card array
   -> (decay_data list, Atome_error.Mf8_mt457.t) result
 
+(** Parses [MF=8/MT=457] radioactive decay sections from raw ENDF-6 ASCII text. *)
 val parse_string
   :  ?log:Atome_log.t
   -> string
   -> (decay_data list, Atome_error.Mf8_mt457.t) result
 
+(** Reads and parses [MF=8/MT=457] decay sections from an ENDF-6 file on disk. *)
 val parse_file
   :  ?log:Atome_log.t
   -> string

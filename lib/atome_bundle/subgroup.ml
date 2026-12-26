@@ -317,6 +317,9 @@ let fit_3band ~sig_t_inf ~(ks0 : float array) ~(ky : float array) =
     let mutable c1 = 0.0 in
     let mutable c0 = 0.0 in
     let mutable ok = true in
+    (* Reuse flat 4x4 row-major Gram buffer [ata] (16 floats) and RHS [atb] (4 floats)
+       across all 3 Sanathanan-Koerner reweighted iterations so [solve_linear_inplace_ok]
+       runs in-place with zero matrix reallocation. *)
     let ata = Array.make 16 0.0 in
     let atb = Array.make 4 0.0 in
     (* 3 Sanathanan-Koerner reweighted iterations: y_m d1 s0 + y_m d0 - c1 s0 - c0 = (S -
@@ -615,7 +618,7 @@ let eval_mutual_shielding_5
   =
   let n_mix = Array.length densities in
   (* Rank resonant nuclides (tables with >= 2 bands) by N_k^2 * Var(sig_t_k). *)
-  let scored = ref [] in
+  let mutable scored = [] in
   let is_sel = Array.make n_mix false in
   for k = 0 to n_mix - 1 do
     let bs = tables.(k) in
@@ -628,9 +631,9 @@ let eval_mutual_shielding_5
         var <- var +. (bs.(i).prob *. d *. d)
       done;
       let score = densities.(k) *. densities.(k) *. var in
-      if score > 0.0 then scored := (score, k) :: !scored)
+      if score > 0.0 then scored <- (score, k) :: scored)
   done;
-  let sorted = List.sort (fun (a, _) (b, _) -> Float.compare b a) !scored in
+  let sorted = List.sort (fun (a, _) (b, _) -> Float.compare b a) scored in
   let sel_list =
     let rec take acc rem = function
       | _ when rem <= 0 -> List.rev acc

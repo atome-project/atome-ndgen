@@ -17,9 +17,10 @@ val default_rx_ss_names : string array
 (** Standard 8-group JEFF-3.3 delayed-neutron precursor decay constants [s^-1]. *)
 val jeff_delayed_lambda : Units.s_inv Units.qty array
 
-(** Synthetic self-shielding temperatures [K] and background dilution grid [barn]. *)
+(** Synthetic self-shielding temperature grid [K]. *)
 val default_temp_grid : Units.kelvin Units.qty array
 
+(** Synthetic Bondarenko background dilution grid [barn]. *)
 val default_s0_grid : Units.barn Units.qty array
 
 (** Standard ECCO 33-group descending energy boundaries [eV] (19.64 MeV down to 1e-5 eV). *)

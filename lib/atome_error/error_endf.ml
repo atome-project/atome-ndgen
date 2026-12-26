@@ -103,6 +103,354 @@ module Endf_record = struct
   let to_string err = Format.asprintf "%a" pp err
 end
 
+module Endf_tab = struct
+  (* types *)
+  type t =
+    | Endf_error of Endf_record.t
+    | Invalid_interp_code of int
+    | Non_ascending_x of
+        { idx : int
+        ; prev : float#
+        ; cur : float#
+        }
+    | Empty_table
+    | Mismatched_xy_length of
+        { nx : int
+        ; ny : int
+        }
+    | Invalid_nbt of
+        { idx : int
+        ; nbt : int
+        ; np : int
+        }
+    | Region_count_mismatch of
+        { got : int
+        ; expected : int
+        }
+    | Out_of_range_query of
+        { x : float#
+        ; lo : float#
+        ; hi : float#
+        }
+    | Invalid_log_argument of
+        { law : string
+        ; x : float#
+        ; y : float#
+        }
+    | Non_positive_spacing of
+        { idx : int
+        ; x0 : float#
+        ; x1 : float#
+        }
+
+  (* functions *)
+  let pp fmt = function
+    | Endf_error e -> Endf_record.pp fmt e
+    | Invalid_interp_code code ->
+      Format.fprintf fmt "invalid ENDF interpolation code INT=%d (expected 1..5)" code
+    | Non_ascending_x { idx; prev; cur } ->
+      Format.fprintf
+        fmt
+        "non-ascending TAB1 x at knot %d: %.12g <= %.12g"
+        idx
+        (F.to_float cur)
+        (F.to_float prev)
+    | Empty_table -> Format.pp_print_string fmt "empty TAB1/TAB2 table (NP=0)"
+    | Mismatched_xy_length { nx; ny } ->
+      Format.fprintf fmt "TAB1 x/y length mismatch: %d x vs %d y" nx ny
+    | Invalid_nbt { idx; nbt; np } ->
+      Format.fprintf fmt "invalid NBT=%d at region %d (NP=%d)" nbt idx np
+    | Region_count_mismatch { got; expected } ->
+      Format.fprintf fmt "TAB1 region count %d != NR=%d" got expected
+    | Out_of_range_query { x; lo; hi } ->
+      Format.fprintf
+        fmt
+        "TAB1 query x=%.12g outside [%.12g, %.12g]"
+        (F.to_float x)
+        (F.to_float lo)
+        (F.to_float hi)
+    | Invalid_log_argument { law; x; y } ->
+      Format.fprintf
+        fmt
+        "non-positive argument for %s interpolation: x=%.12g y=%.12g"
+        law
+        (F.to_float x)
+        (F.to_float y)
+    | Non_positive_spacing { idx; x0; x1 } ->
+      Format.fprintf
+        fmt
+        "non-positive TAB1 spacing at knot %d: x1=%.12g <= x0=%.12g"
+        idx
+        (F.to_float x1)
+        (F.to_float x0)
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Endf_error x, Endf_error y -> Endf_record.equal x y
+    | Invalid_interp_code x, Invalid_interp_code y -> x = y
+    | Non_ascending_x x, Non_ascending_x y ->
+      x.idx = y.idx && eq_f x.prev y.prev && eq_f x.cur y.cur
+    | Empty_table, Empty_table -> true
+    | Mismatched_xy_length x, Mismatched_xy_length y -> x.nx = y.nx && x.ny = y.ny
+    | Invalid_nbt x, Invalid_nbt y -> x.idx = y.idx && x.nbt = y.nbt && x.np = y.np
+    | Region_count_mismatch x, Region_count_mismatch y ->
+      x.got = y.got && x.expected = y.expected
+    | Out_of_range_query x, Out_of_range_query y ->
+      eq_f x.x y.x && eq_f x.lo y.lo && eq_f x.hi y.hi
+    | Invalid_log_argument x, Invalid_log_argument y ->
+      x.law = y.law && eq_f x.x y.x && eq_f x.y y.y
+    | Non_positive_spacing x, Non_positive_spacing y ->
+      x.idx = y.idx && eq_f x.x0 y.x0 && eq_f x.x1 y.x1
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
+module Mf2_resonance = struct
+  (* types *)
+  type t =
+    | Endf_error of Endf_record.t
+    | Endf_tab_error of Endf_tab.t
+    | Invalid_lru of int
+    | Invalid_lrf of int
+    | Unsupported_formalism of int
+    | Unsupported_nro of int
+    | Unsupported_l_value of int
+    | Negative_width of
+        { idx : int
+        ; width : float#
+        }
+    | Non_positive_resonance_energy of float#
+    | Invalid_spin of float#
+    | Truncated_section of string
+
+  (* functions *)
+  let pp fmt = function
+    | Endf_error e -> Endf_record.pp fmt e
+    | Endf_tab_error e -> Endf_tab.pp fmt e
+    | Invalid_lru lru -> Format.fprintf fmt "invalid MF=2 LRU=%d (expected 1 or 2)" lru
+    | Invalid_lrf lrf -> Format.fprintf fmt "invalid MF=2 LRF=%d" lrf
+    | Unsupported_formalism lrf ->
+      Format.fprintf
+        fmt
+        "unsupported MF=2 formalism LRF=%d (supported resolved formalisms: 1=SLBW, \
+         2=MLBW, 3=Reich-Moore, 7=RML)"
+        lrf
+    | Unsupported_nro nro ->
+      Format.fprintf fmt "unsupported MF=2 energy-dependent scattering radius NRO=%d" nro
+    | Unsupported_l_value l ->
+      Format.fprintf fmt "unsupported orbital angular momentum l=%d (supported: 0,1,2)" l
+    | Negative_width { idx; width } ->
+      Format.fprintf
+        fmt
+        "negative resonance width at index %d: %.12g"
+        idx
+        (F.to_float width)
+    | Non_positive_resonance_energy e ->
+      Format.fprintf fmt "non-positive resonance energy: %.12g eV" (F.to_float e)
+    | Invalid_spin s -> Format.fprintf fmt "invalid target spin: %.12g" (F.to_float s)
+    | Truncated_section msg -> Format.fprintf fmt "truncated MF=2 section: %s" msg
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Endf_error x, Endf_error y -> Endf_record.equal x y
+    | Endf_tab_error x, Endf_tab_error y -> Endf_tab.equal x y
+    | Invalid_lru x, Invalid_lru y -> x = y
+    | Invalid_lrf x, Invalid_lrf y -> x = y
+    | Unsupported_formalism x, Unsupported_formalism y -> x = y
+    | Unsupported_nro x, Unsupported_nro y -> x = y
+    | Unsupported_l_value x, Unsupported_l_value y -> x = y
+    | Negative_width x, Negative_width y -> x.idx = y.idx && eq_f x.width y.width
+    | Non_positive_resonance_energy x, Non_positive_resonance_energy y -> eq_f x y
+    | Invalid_spin x, Invalid_spin y -> eq_f x y
+    | Truncated_section x, Truncated_section y -> x = y
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
+module Reconr = struct
+  (* types *)
+  type t =
+    | Endf_error of Endf_record.t
+    | Endf_tab_error of Endf_tab.t
+    | Mf2_error of Mf2_resonance.t
+    | Linearization_failed of
+        { energy_ev : float#
+        ; err : float#
+        ; tolerance : float#
+        }
+    | Channel_closure_violation of
+        { energy_ev : float#
+        ; total_b : float#
+        ; sum_partials_b : float#
+        }
+    | Negative_cross_section of
+        { energy_ev : float#
+        ; sigma_b : float#
+        ; channel : string
+        }
+    | Empty_grid
+
+  (* functions *)
+  let pp fmt = function
+    | Endf_error e -> Endf_record.pp fmt e
+    | Endf_tab_error e -> Endf_tab.pp fmt e
+    | Mf2_error e -> Mf2_resonance.pp fmt e
+    | Linearization_failed { energy_ev; err; tolerance } ->
+      Format.fprintf
+        fmt
+        "RECONR linearization failed at E=%.12g eV: err=%.3e > tol=%.3e"
+        (F.to_float energy_ev)
+        (F.to_float err)
+        (F.to_float tolerance)
+    | Channel_closure_violation { energy_ev; total_b; sum_partials_b } ->
+      Format.fprintf
+        fmt
+        "channel closure violated at E=%.12g eV: total=%.12g b != sum partials=%.12g b"
+        (F.to_float energy_ev)
+        (F.to_float total_b)
+        (F.to_float sum_partials_b)
+    | Negative_cross_section { energy_ev; sigma_b; channel } ->
+      Format.fprintf
+        fmt
+        "negative cross section at E=%.12g eV in %s: %.12g b"
+        (F.to_float energy_ev)
+        channel
+        (F.to_float sigma_b)
+    | Empty_grid -> Format.pp_print_string fmt "empty reconstruction grid"
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Endf_error x, Endf_error y -> Endf_record.equal x y
+    | Endf_tab_error x, Endf_tab_error y -> Endf_tab.equal x y
+    | Mf2_error x, Mf2_error y -> Mf2_resonance.equal x y
+    | Linearization_failed x, Linearization_failed y ->
+      eq_f x.energy_ev y.energy_ev && eq_f x.err y.err && eq_f x.tolerance y.tolerance
+    | Channel_closure_violation x, Channel_closure_violation y ->
+      eq_f x.energy_ev y.energy_ev
+      && eq_f x.total_b y.total_b
+      && eq_f x.sum_partials_b y.sum_partials_b
+    | Negative_cross_section x, Negative_cross_section y ->
+      eq_f x.energy_ev y.energy_ev && eq_f x.sigma_b y.sigma_b && x.channel = y.channel
+    | Empty_grid, Empty_grid -> true
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
+module Broadr = struct
+  (* types *)
+  type t =
+    | Invalid_temperature of
+        { t_ref_k : float#
+        ; t_target_k : float#
+        }
+    | Invalid_awr of float#
+    | Invalid_tolerance of float#
+    | Empty_grid
+    | Non_ascending_grid of int
+    | Reconr_error of Reconr.t
+
+  (* functions *)
+  let pp fmt = function
+    | Invalid_temperature { t_ref_k; t_target_k } ->
+      Format.fprintf
+        fmt
+        "invalid BROADR temperature pair: t_ref=%.6g K, t_target=%.6g K"
+        (F.to_float t_ref_k)
+        (F.to_float t_target_k)
+    | Invalid_awr a -> Format.fprintf fmt "invalid BROADR AWR: %.6g" (F.to_float a)
+    | Invalid_tolerance e ->
+      Format.fprintf fmt "invalid BROADR tolerance: %.3e" (F.to_float e)
+    | Empty_grid -> Format.pp_print_string fmt "empty BROADR energy grid"
+    | Non_ascending_grid i ->
+      Format.fprintf fmt "non-ascending BROADR energy grid at index %d" i
+    | Reconr_error e -> Reconr.pp fmt e
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Invalid_temperature x, Invalid_temperature y ->
+      eq_f x.t_ref_k y.t_ref_k && eq_f x.t_target_k y.t_target_k
+    | Invalid_awr x, Invalid_awr y -> eq_f x y
+    | Invalid_tolerance x, Invalid_tolerance y -> eq_f x y
+    | Empty_grid, Empty_grid -> true
+    | Non_ascending_grid x, Non_ascending_grid y -> x = y
+    | Reconr_error x, Reconr_error y -> Reconr.equal x y
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
+module Purr = struct
+  (* types *)
+  type t =
+    | Invalid_config of string
+    | Invalid_temperature of float#
+    | Invalid_urr_params of string
+
+  (* functions *)
+  let pp fmt = function
+    | Invalid_config s -> Format.fprintf fmt "invalid PURR config: %s" s
+    | Invalid_temperature t ->
+      Format.fprintf fmt "invalid PURR temperature: %.6g K" (F.to_float t)
+    | Invalid_urr_params s -> Format.fprintf fmt "invalid URR parameters: %s" s
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Invalid_config x, Invalid_config y -> x = y
+    | Invalid_temperature x, Invalid_temperature y -> eq_f x y
+    | Invalid_urr_params x, Invalid_urr_params y -> x = y
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
+module Mf456 = struct
+  (* types *)
+  type t =
+    | Endf_error of Endf_record.t
+    | Endf_tab_error of Endf_tab.t
+    | Unsupported_law of
+        { mf : int
+        ; law : int
+        }
+    | Invalid_frame of int
+    | Invalid_distribution of string
+
+  (* functions *)
+  let pp fmt = function
+    | Endf_error e -> Endf_record.pp fmt e
+    | Endf_tab_error e -> Endf_tab.pp fmt e
+    | Unsupported_law { mf; law } ->
+      Format.fprintf fmt "unsupported MF=%d secondary law=%d" mf law
+    | Invalid_frame lct -> Format.fprintf fmt "invalid MF=4/6 frame LCT=%d" lct
+    | Invalid_distribution s -> Format.fprintf fmt "invalid secondary distribution: %s" s
+  ;;
+
+  let equal (a : t) (b : t) =
+    match a, b with
+    | Endf_error x, Endf_error y -> Endf_record.equal x y
+    | Endf_tab_error x, Endf_tab_error y -> Endf_tab.equal x y
+    | Unsupported_law x, Unsupported_law y -> x.mf = y.mf && x.law = y.law
+    | Invalid_frame x, Invalid_frame y -> x = y
+    | Invalid_distribution x, Invalid_distribution y -> x = y
+    | _, _ -> false
+  ;;
+
+  let to_string err = Format.asprintf "%a" pp err
+end
+
 module Mf1_mt458 = struct
   (* types *)
   type t =
