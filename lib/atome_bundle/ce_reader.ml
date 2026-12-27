@@ -242,6 +242,52 @@ let read_ce_bundle (dir : string) : (Ce_types.ce_bundle, E.t) result =
               })
             zais
         in
+        let thermal_scattering =
+          let names =
+            match json with
+            | `Assoc kv ->
+              (match List.assoc_opt "thermal_scattering_names" kv with
+               | Some (`List xs) ->
+                 List.filter_map
+                   (function
+                     | `String s -> Some s
+                     | _ -> None)
+                   xs
+               | _ -> [])
+            | _ -> []
+          in
+          Array.of_list
+            (List.map
+               (fun name ->
+                 let tpfx = "/thermal_scattering/" ^ name in
+                 let bound_zai = (Hdf5.read_int_flat fid (tpfx ^ "/bound_zai")).(0) in
+                 let e_max_ev = (Hdf5.read_f64_flat fid (tpfx ^ "/e_max_ev")).(0) in
+                 let temperatures_k = Hdf5.read_f64_flat fid (tpfx ^ "/temperatures_k") in
+                 let alpha_grid = Hdf5.read_f64_flat fid (tpfx ^ "/alpha_grid") in
+                 let beta_grid = Hdf5.read_f64_flat fid (tpfx ^ "/beta_grid") in
+                 let s_alpha_beta = Hdf5.read_f64_flat fid (tpfx ^ "/s_alpha_beta") in
+                 let elastic_e_ev =
+                   if Hdf5.exists fid (tpfx ^ "/elastic_e_ev")
+                   then Hdf5.read_f64_flat fid (tpfx ^ "/elastic_e_ev")
+                   else [||]
+                 in
+                 let elastic_xs_b =
+                   if Hdf5.exists fid (tpfx ^ "/elastic_xs_b")
+                   then Hdf5.read_f64_flat fid (tpfx ^ "/elastic_xs_b")
+                   else [||]
+                 in
+                 { Ce_types.name
+                 ; bound_zai
+                 ; temperatures_k
+                 ; alpha_grid
+                 ; beta_grid
+                 ; s_alpha_beta
+                 ; elastic_e_ev
+                 ; elastic_xs_b
+                 ; e_max_ev
+                 })
+               names)
+        in
         { Ce_types.meta =
             { library_id
             ; compiler_version
@@ -250,6 +296,7 @@ let read_ce_bundle (dir : string) : (Ce_types.ce_bundle, E.t) result =
             ; union_energy_grid_ev = Units.ev_array union_f
             }
         ; nuclides
+        ; thermal_scattering
         })
     in
     match Ce_validate.validate_ce_bundle bundle with

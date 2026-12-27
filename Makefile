@@ -82,4 +82,4 @@ check-all: fmt-check check-ocaml-style check-rocq-style check-axioms-strict chec
 	$(OPAM_EXEC) dune exec --profile release -- atome-ndgen inventory-info
 	@GOT="$$($(OPAM_EXEC) dune exec --profile release -- atome-ndgen version)"; \
 		echo "version: $$GOT"; \
-		test "$$GOT" = "atome-ndgen 0.1.0"
+		test "$$GOT" = "atome-ndgen 0.2.0"

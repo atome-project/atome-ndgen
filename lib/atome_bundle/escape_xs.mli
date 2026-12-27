@@ -30,3 +30,35 @@ val compute_escape_xs
   -> dancoff:float array
   -> n_groups:int
   -> (Types.escape_xs_metadata, Atome_error.Escape_xs.t) result
+
+(** Sauer (1963) Dancoff factor for a square pin lattice with clad attenuation. *)
+val sauer_dancoff_square
+  :  fuel_radius_cm:float
+  -> clad_outer_cm:float
+  -> pitch_cm:float
+  -> sigma_mod_cm_inv:float
+  -> sigma_clad_cm_inv:float
+  -> float
+
+(** Sauer (1963) Dancoff factor for a regular hexagonal pin lattice with clad attenuation. *)
+val sauer_dancoff_hex
+  :  fuel_radius_cm:float
+  -> clad_outer_cm:float
+  -> pitch_cm:float
+  -> sigma_mod_cm_inv:float
+  -> sigma_clad_cm_inv:float
+  -> float
+
+(** Carlvik two-term rational equivalence coefficients [(beta1, alpha1, beta2, alpha2)]
+    satisfying [beta1 + beta2 = 1.0] and [alpha1, alpha2 > 0.0]. *)
+val carlvik_two_term
+  :  dancoff:float
+  -> mean_chord_cm:float
+  -> float * float * float * float
+
+(** Effective Carlvik two-term escape cross-section [cm^-1] at fuel total [sigma_f]. *)
+val carlvik_sigma_e
+  :  dancoff:float
+  -> mean_chord_cm:float
+  -> sigma_f_cm_inv:float
+  -> float

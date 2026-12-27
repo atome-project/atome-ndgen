@@ -338,7 +338,40 @@ let write_bundle ~out_dir (b : bundle) =
                   fid
                   (prefix ^ "/clip_frobenius_rel")
                   c.clip_frobenius_rel)
-              b.covariances);
+              b.covariances;
+            (* Schema 3.0.0: /thermal_scattering/{name}/ holds bound-kernel MF=7 tables *)
+            Array.iter
+              (fun (ts : thermal_scattering_entry) ->
+                let tpfx = "/thermal_scattering/" ^ ts.name in
+                let nt = Array.length ts.temperatures_k in
+                Hdf5.write_i32_scalar fid (tpfx ^ "/bound_zai") ts.bound_zai;
+                Hdf5.write_f64 fid (tpfx ^ "/temperatures_k") [| nt |] ts.temperatures_k;
+                Hdf5.write_f64_scalar fid (tpfx ^ "/e_max_ev") ts.e_max_ev;
+                for ti = 0 to nt - 1 do
+                  let write_ts_csr kind (m : csr_matrix) =
+                    let mpfx = Printf.sprintf "%s/%s_t%d" tpfx kind ti in
+                    Hdf5.write_u32
+                      fid
+                      (mpfx ^ "/indptr")
+                      [| Array.length m.indptr |]
+                      m.indptr;
+                    Hdf5.write_u32
+                      fid
+                      (mpfx ^ "/indices")
+                      [| Array.length m.indices |]
+                      m.indices;
+                    Hdf5.write_f64
+                      fid
+                      (mpfx ^ "/values")
+                      [| Array.length m.values |]
+                      m.values
+                  in
+                  if ti < Array.length ts.scatter_l0_by_t
+                  then write_ts_csr "scatter_l0" ts.scatter_l0_by_t.(ti);
+                  if ti < Array.length ts.scatter_l1_by_t
+                  then write_ts_csr "scatter_l1" ts.scatter_l1_by_t.(ti)
+                done)
+              b.thermal_scattering);
           let h5_sha256 = sha256_file_streaming stage_h5 in
           let json_floats arr =
             let mutable acc = [] in
@@ -362,11 +395,23 @@ let write_bundle ~out_dir (b : bundle) =
             `List acc
           in
           let schema_ver =
-            if Array.length b.covariances > 0
+            if b.meta.allow_upscatter || Array.length b.thermal_scattering > 0
+            then "3.0.0"
+            else if Array.length b.covariances > 0
             then "2.0.0"
             else if Array.length b.pin_form_factors > 0
             then "1.5.0"
             else "1.0.0"
+          in
+          let tsl_fields =
+            if Array.length b.thermal_scattering = 0
+            then []
+            else
+              [ ( "thermal_scattering_names"
+                , `List
+                    (Array.to_list b.thermal_scattering
+                     |> List.map (fun (t : thermal_scattering_entry) -> `String t.name)) )
+              ]
           in
           let covariance_fields =
             if Array.length b.covariances = 0
@@ -402,10 +447,11 @@ let write_bundle ~out_dir (b : bundle) =
                ; "rx_ss_names", json_strings b.meta.rx_ss_names
                ; "nuclide_zais", json_zais b.nuclides
                ]
-               @ covariance_fields)
+               @ covariance_fields
+               @ tsl_fields)
           in
           let json_str = Yojson.Safe.pretty_to_string manifest_json ^ "\n" in
-          if String.length json_str > 65_536
+          if String.length json_str > 4_194_304
           then Error (Manifest_too_large (String.length json_str))
           else (
             write_file_string stage_manifest json_str;

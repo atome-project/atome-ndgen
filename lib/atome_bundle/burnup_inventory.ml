@@ -24,6 +24,7 @@ type energy_grid =
   | Ecco33
   | Ecco1968
   | Xmas172
+  | Shem281
   | Shem361
 
 type schema_version =
@@ -73,7 +74,7 @@ type build_config_spec =
 (* - constants section - *)
 
 let all_libraries = [ Jeff33; Jeff40; Endfb81; Jendl5 ]
-let all_energy_grids = [ Ecco33; Ecco1968; Xmas172; Shem361 ]
+let all_energy_grids = [ Ecco33; Ecco1968; Xmas172; Shem281; Shem361 ]
 let all_schema_versions = [ V2_0_0; V3_0_0; V3_0_0_ce ]
 
 let make_entry ~z ~a ~isomer ~symbol ~category =
@@ -514,6 +515,7 @@ let energy_grid_name = function
   | Ecco33 -> "ECCO-33"
   | Ecco1968 -> "ECCO-1968"
   | Xmas172 -> "XMAS-172"
+  | Shem281 -> "SHEM-281"
   | Shem361 -> "SHEM-361"
 ;;
 
@@ -521,6 +523,7 @@ let energy_grid_groups = function
   | Ecco33 -> 33
   | Ecco1968 -> 1968
   | Xmas172 -> 172
+  | Shem281 -> 281
   | Shem361 -> 361
 ;;
 
@@ -588,7 +591,7 @@ let default_config_spec
   =
   let default_mf7_enabled =
     match energy_grid with
-    | Xmas172 | Shem361 -> true
+    | Xmas172 | Shem281 | Shem361 -> true
     | Ecco33 | Ecco1968 -> false
   in
   let thermal_mf7 =
@@ -600,7 +603,10 @@ let default_config_spec
     match schema with
     | Some s -> s
     | None ->
-      if thermal_mf7.enabled || energy_grid = Xmas172 || energy_grid = Shem361
+      if thermal_mf7.enabled
+         || energy_grid = Xmas172
+         || energy_grid = Shem281
+         || energy_grid = Shem361
       then V3_0_0
       else V2_0_0
   in

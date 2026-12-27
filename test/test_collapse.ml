@@ -339,6 +339,7 @@ let test_multiregion_collapse_and_region_nuclides_roundtrip () =
     ; nuclides = [| pu239; fe56 |]
     ; region_nuclides = [||]
     ; covariances = [||]
+    ; thermal_scattering = [||]
     }
   in
   let region_mixtures =
@@ -1090,6 +1091,7 @@ let test_core_spectrum_collapse_channel_valid () =
     ; pin_form_factors = [||]
     ; region_nuclides = [||]
     ; covariances = [||]
+    ; thermal_scattering = [||]
     }
   in
   let core_map : Core_spectrum.assembly array * float =

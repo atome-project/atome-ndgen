@@ -265,7 +265,45 @@ let write_ce_bundle ~(out_dir : string) (b : Ce_types.ce_bundle) : (string, E.t)
                           [| Array.length e.payload |]
                           e.payload)
                     nuc.mf6))
-              b.nuclides);
+              b.nuclides;
+            Array.iter
+              (fun (ts : Ce_types.ce_thermal_scattering) ->
+                let tpfx = "/thermal_scattering/" ^ ts.name in
+                Hdf5.write_i32_scalar fid (tpfx ^ "/bound_zai") ts.bound_zai;
+                Hdf5.write_f64_scalar fid (tpfx ^ "/e_max_ev") ts.e_max_ev;
+                Hdf5.write_f64
+                  fid
+                  (tpfx ^ "/temperatures_k")
+                  [| Array.length ts.temperatures_k |]
+                  ts.temperatures_k;
+                Hdf5.write_f64
+                  fid
+                  (tpfx ^ "/alpha_grid")
+                  [| Array.length ts.alpha_grid |]
+                  ts.alpha_grid;
+                Hdf5.write_f64
+                  fid
+                  (tpfx ^ "/beta_grid")
+                  [| Array.length ts.beta_grid |]
+                  ts.beta_grid;
+                Hdf5.write_f64
+                  fid
+                  (tpfx ^ "/s_alpha_beta")
+                  [| Array.length ts.s_alpha_beta |]
+                  ts.s_alpha_beta;
+                if Array.length ts.elastic_e_ev > 0
+                then (
+                  Hdf5.write_f64
+                    fid
+                    (tpfx ^ "/elastic_e_ev")
+                    [| Array.length ts.elastic_e_ev |]
+                    ts.elastic_e_ev;
+                  Hdf5.write_f64
+                    fid
+                    (tpfx ^ "/elastic_xs_b")
+                    [| Array.length ts.elastic_xs_b |]
+                    ts.elastic_xs_b))
+              b.thermal_scattering);
           let ic = open_in_bin stage_h5 in
           let buf = Bytes.create 65_536 in
           let h5_sha256 =
@@ -299,6 +337,11 @@ let write_ce_bundle ~(out_dir : string) (b : Ce_types.ce_bundle) : (string, E.t)
               ; "temperature_grid_k", json_floats temps_f
               ; "nuclide_zais", `List (Array.to_list (Array.map (fun z -> `Int z) zais))
               ; "union_energy_count", `Int (Array.length union_f)
+              ; ( "thermal_scattering_names"
+                , `List
+                    (Array.to_list b.thermal_scattering
+                     |> List.map (fun (t : Ce_types.ce_thermal_scattering) ->
+                       `String t.name)) )
               ]
           in
           let oc = open_out_bin stage_manifest in

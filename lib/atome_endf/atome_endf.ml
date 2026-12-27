@@ -4,7 +4,7 @@
 
 (* - constants section - *)
 
-let version = "0.1.0"
+let version = "0.2.0"
 
 (* - modules section - *)
 
@@ -29,5 +29,6 @@ module Gendf = Gendf
 module Errorr = Errorr
 module Errorr_native = Errorr_native
 module Mf7_thermal = Mf7_thermal
+module Group_grids = Group_grids
 module Thermr = Thermr
 module Heatr_gaminr = Heatr_gaminr

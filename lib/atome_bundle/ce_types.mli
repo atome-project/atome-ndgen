@@ -87,8 +87,22 @@ type ce_meta =
   ; union_energy_grid_ev : Units.ev Units.qty array
   }
 
+(** Continuous-energy bound-kernel thermal scattering S(alpha, beta) table (MF=7). *)
+type ce_thermal_scattering =
+  { name : string
+  ; bound_zai : int
+  ; temperatures_k : float array
+  ; alpha_grid : float array
+  ; beta_grid : float array
+  ; s_alpha_beta : float array
+  ; elastic_e_ev : float array
+  ; elastic_xs_b : float array
+  ; e_max_ev : float
+  }
+
 (** Top-level continuous-energy bundle ([Schema 3.0.0-ce]). *)
 type ce_bundle =
   { meta : ce_meta
   ; nuclides : ce_nuclide array
+  ; thermal_scattering : ce_thermal_scattering array
   }

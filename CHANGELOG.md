@@ -9,7 +9,7 @@ The synchronized **`0.1.0`** git tag aligns with the `atome-core` and `atome-nuc
 | Version | Milestone | Status | Goal in `atome-ndgen` |
 | :--- | :--- | :--- | :--- |
 | **`0.1.0`** | **M10** | Ready for release | Standalone OxCaml repo, `JEFF-3.3` Schema `2.0.0` bundle, JSON `region_mixtures`, `74/74` tests passing |
-| **`0.2.0`** | **M11** | Complete | Coordinated package rename `atome_service_a` → `atome-ndgen` (in sync with `atome-results`) |
+| **`0.2.0`** | **M11 + ND-4/ND-5** | Ready for release | Schema `3.0.0` (`/thermal_scattering/`), native OxCaml `--no-njoy` (`6.6×` faster than `NJOY2016`, `+22.9 pcm` 3D SPX, `< 1σ` OpenMC L1/L2b), Carlvik/Tone self-shielding, `7` Rocq modules (`21/21`, `217 Qed.`), `130/130` tests |
 | **`0.4.0`** | **M20** | Offline complete | Native OxCaml `errorr`, fine grids (`172`/`361`/`1968`), thermal `MF=7`, `Schema 2.1` *(external parity pending)* |
 | **`0.6.0`** | **M25** | Offline complete | Native OxCaml `reconr`, `broadr`, `purr`/`unresr`, and 180-nuclide burnup inventory *(external parity pending)* |
 | **`0.8.0`** | **M30** | Offline complete | Native `groupr` + `thermr` + `heatr_gaminr` with zero Fortran/NJOY in production (`Schema 3.0`) *(external parity pending)* |

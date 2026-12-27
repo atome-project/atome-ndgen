@@ -4,7 +4,7 @@
 
 Written in **OxCaml**, it compiles raw public nuclear data evaluations (`JEFF-3.3`, `ENDF/B-VIII.1`, `JENDL-5`) into SHA-256-checked HDF5 `NuclearDataBundle` archives (`Schema 2.0.0`) for [`atome-nuclear`](https://github.com/atome-project/atome-nuclear) (built atop [`atome-core`](https://github.com/atome-project/atome-core)). Builds are parameterized by JSON `region_mixtures` so no reactor layout is hard-coded inside the compiler.
 
-Release **`0.1.0` (`M10`)** delivers the standalone OxCaml baseline (`JEFF-3.3` Schema `2.0.0`, JSON `region_mixtures`, `74/74` OxCaml + `QCheck` tests, clean `dune build @fmt`, and CI on `OxCaml 5.4.0+ox`).
+Release **`0.2.0` (`M11` + `ND-4`/`ND-5`)** delivers the standalone OxCaml native nuclear-data stack (`JEFF-3.3` Schema `2.0.0`/`3.0.0`, JSON `region_mixtures`, Carlvik/Tone self-shielding, thermal `MF=7`, `130/130` OxCaml + `QCheck` tests, `7` Rocq modules / `217 Qed.`, clean `dune build @fmt`, and CI on `OxCaml 5.4.0+ox`).
 
 ## Compiler Requirement (`OxCaml 5.4.0+ox`)
 
@@ -20,9 +20,9 @@ opam install --yes . --deps-only --with-test --with-dev-setup
 
 ---
 
-## Verified Baseline (`0.1.0` / `M10` + Offline Native Stack)
+## Verified Baseline (`0.2.0` / `M11` + Offline Native Stack)
 
-- **Tests:** **`126/126` passing** (`make test`, covering offline native `RECONR`/`BROADR`/`PURR`/`MF=1,4,5,6`/`GROUPR`/`ERRORR_native` incl. ENDF-6 unit-base interpolation, panel-split continuum quadrature, flat-in-group GENDF `ERRORR` overlap weights, `zero_alloc_unboxed_kernels`, thermal `MF=7`/`THERMR`/`HEATR`/`GAMINR`, `180`-nuclide burnup inventory & GLLS posterior covariance, `Schema 3.0.0-ce` HDF5 round-trip, `build-ce`/`build-native-mg`, `Endf_record` fuzzing, Bondarenko PCHIP/PAV, `ERRORR` PSD clipping, and `Schema 2.0.0` round-trips).
+- **Tests:** **`130/130` passing** (`make test`, covering offline native `RECONR`/`BROADR`/`PURR`/`MF=1,4,5,6`/`GROUPR`/`ERRORR_native` incl. ENDF-6 unit-base interpolation, panel-split continuum quadrature, flat-in-group GENDF `ERRORR` overlap weights, `zero_alloc_unboxed_kernels`, thermal `MF=7`/`THERMR`/`HEATR`/`GAMINR`, `180`-nuclide burnup inventory & GLLS posterior covariance, `Schema 3.0.0-ce` HDF5 round-trip, `build-ce`/`build-native-mg`, `Endf_record` fuzzing, Bondarenko PCHIP/PAV, `ERRORR` PSD clipping, and `Schema 2.0.0` round-trips).
 - **External `JEFF-3.3` vs `NJOY2016` & OpenMC 0.15.3 Parity (`v8b`):**
   - **22-nuclide ECCO-33 build (`7T × 8σ₀ + covariances`):** `3m 15s` / `841 MiB` vs `NJOY2016` `21m 22s` (**`6.6×` faster**; single-thread geomean **`1.64×` faster**).
   - **3D 919-SA Superphénix (`spx-bench`):** `Δk1 = +22.9 pcm`, `Kd = -0.44%`, `CSD = -0.5 pcm`, `T_f,peak = -0.1 K`.
@@ -55,7 +55,7 @@ See [`doc/ARCHITECTURE-GUIDE.md`](doc/ARCHITECTURE-GUIDE.md) for diagrams of the
 ```bash
 make check-all   # Run fmt-check, bash syntax checks, build, test, and version check
 make build       # Release build (dune build --profile release)
-make test        # Run all 126 OxCaml + QCheck tests
+make test        # Run all 130 OxCaml + QCheck tests
 make fmt-check   # Check ocamlformat compliance
 make check-rocq-all  # Build Rocq proofs and run style/strict-axiom/assumptions/switch/bridge audits
 # Pass OPAM_SWITCH=/path/to/switch if using an external 5.4.0+ox switch

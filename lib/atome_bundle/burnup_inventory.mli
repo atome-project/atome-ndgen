@@ -8,8 +8,8 @@
     [JEFF-3.3], [JEFF-4.0], [ENDF/B-VIII.1], and [JENDL-5].
 
     Also emits validated multi-library JSON build configurations covering the [ECCO-33],
-    [ECCO-1968], [XMAS-172], and [SHEM-361] group grids, thermal MF=7 scattering-law
-    flags, and bundle schemas [2.0.0], [3.0.0], and [3.0.0-ce]. *)
+    [ECCO-1968], [XMAS-172], [SHEM-281], and [SHEM-361] group grids, thermal MF=7
+    scattering-law flags, and bundle schemas [2.0.0], [3.0.0], and [3.0.0-ce]. *)
 
 (* - types section - *)
 
@@ -34,6 +34,7 @@ type energy_grid =
   | Ecco33
   | Ecco1968
   | Xmas172
+  | Shem281
   | Shem361
 
 (** Target Atome bundle schema version. *)

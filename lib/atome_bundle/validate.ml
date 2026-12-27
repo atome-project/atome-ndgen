@@ -538,7 +538,30 @@ let validate_bundle (b : bundle) =
                         let m = nuc.scatter_l.(l) in
                         let #(status, arg) = validate_csr_u g m in
                         match status with
-                        | Atome_error.Csr_status.Ok -> check_l (l + 1)
+                        | Atome_error.Csr_status.Ok ->
+                          if b.meta.allow_upscatter
+                          then check_l (l + 1)
+                          else (
+                            let mutable up_err = None in
+                            for dst = 0 to g - 1 do
+                              if Option.is_none up_err
+                              then
+                                for k = m.indptr.(dst) to m.indptr.(dst + 1) - 1 do
+                                  let src = m.indices.(k) in
+                                  if src > dst && Float.abs m.values.(k) > 0.0
+                                  then up_err <- Some k
+                                done
+                            done;
+                            match up_err with
+                            | Some k ->
+                              err_scatter_csr
+                                ~zai
+                                ~legendre:l
+                                g
+                                m
+                                Atome_error.Csr_status.Unsorted_column_index
+                                k
+                            | None -> check_l (l + 1))
                         | _ -> err_scatter_csr ~zai ~legendre:l g m status arg)
                     in
                     match check_l 0 with

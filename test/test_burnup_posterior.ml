@@ -89,6 +89,7 @@ let make_dummy_bundle ~zais ~n_groups ~covariances : Types.bundle =
   ; nuclides = Array.of_list (List.map make_dummy_nuclide zais)
   ; region_nuclides = [||]
   ; covariances
+  ; thermal_scattering = [||]
   }
 ;;
 

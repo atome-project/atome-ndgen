@@ -73,7 +73,7 @@ let test_pipeline_reject_missing_mt458_and_atomic_writer () =
       false
       (Sys.file_exists tmp_bad);
     let b = Synthetic.make_two_group_analytic () in
-    let huge_id = String.make 70_000 'x' in
+    let huge_id = String.make 4_200_000 'x' in
     let b_huge = { b with meta = { b.meta with library_id = huge_id } } in
     let tmp_atomic =
       Filename.concat (Filename.get_temp_dir_name ()) "atome_atomic_writer_test"
@@ -81,8 +81,8 @@ let test_pipeline_reject_missing_mt458_and_atomic_writer () =
     Test_support.cleanup_bundle_dir tmp_atomic;
     (match Writer.write_bundle ~out_dir:tmp_atomic b_huge with
      | Error (Atome_error.Writer.Manifest_too_large bytes) ->
-       Alcotest.(check bool) "manifest exceeds 64 KiB" true (bytes > 65_536)
-     | _ -> Alcotest.fail "expected Manifest_too_large for > 64 KiB manifest");
+       Alcotest.(check bool) "manifest exceeds 4 MiB" true (bytes > 4_194_304)
+     | _ -> Alcotest.fail "expected Manifest_too_large for > 4 MiB manifest");
     Alcotest.(check bool)
       "no half-written bundle.h5 left behind"
       false

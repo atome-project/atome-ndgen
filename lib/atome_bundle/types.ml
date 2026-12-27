@@ -109,6 +109,16 @@ type bundle_metadata =
   ; rx_ss_names : string array
   }
 
+(** Bound-kernel thermal scattering S(alpha, beta) table (ENDF MF=7/MT=2,4). *)
+type thermal_scattering_entry =
+  { name : string
+  ; bound_zai : int
+  ; temperatures_k : float array
+  ; e_max_ev : float
+  ; scatter_l0_by_t : csr_matrix array
+  ; scatter_l1_by_t : csr_matrix array
+  }
+
 type bundle =
   { meta : bundle_metadata
   ; inv_velocity_s_per_cm : float array (** [N_reg * G] *)
@@ -121,4 +131,6 @@ type bundle =
   ; region_nuclides : (string * nuclide_data array) array
   ; covariances : nuclide_covariance array
   (** optional multigroup covariances, ascending ZAI (Schema v2.0) *)
+  ; thermal_scattering : thermal_scattering_entry array
+  (** optional bound-kernel MF=7 thermal scattering tables (Schema v3.0) *)
   }

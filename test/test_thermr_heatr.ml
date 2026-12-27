@@ -279,8 +279,8 @@ let check_strictly_descending name bounds expected_len expected_hi expected_lo =
 let test_thermr_grids_and_schema_config () =
   let xmas = Thermr.xmas_172_bounds_ev () in
   let shem = Thermr.shem_361_bounds_ev () in
-  check_strictly_descending "XMAS-172" xmas 173 19.64e6 1.0e-5;
-  check_strictly_descending "SHEM-361" shem 362 20.0e6 1.0e-5;
+  check_strictly_descending "XMAS-172" xmas 173 1.96403e+07 1.0e-5;
+  check_strictly_descending "SHEM-361" shem 362 1.96403e+07 1.100027e-4;
   match
     Thermr.make_schema_3_0_0_config
       ~preset:Mf7_thermal.H2O
@@ -593,6 +593,196 @@ let test_gaminr_mf12_13_15_and_energy_conservation () =
             (rel_e < 1e-6)))
 ;;
 
+(* - group grids and end-to-end schema 3.0.0 tests section - *)
+
+let check_strict_desc_pos name arr expected_len =
+  Alcotest.(check int) (name ^ " length") expected_len (Array.length arr);
+  Alcotest.(check bool) (name ^ " min > 0") true (arr.(expected_len - 1) > 0.0);
+  for i = 0 to expected_len - 2 do
+    Alcotest.(check bool)
+      (Printf.sprintf "%s strictly desc @%d" name i)
+      true
+      (arr.(i) > arr.(i + 1) && Float.is_finite arr.(i))
+  done
+;;
+
+let test_exact_group_grids () =
+  check_strict_desc_pos "ECCO-33" (Group_grids.ecco_33_bounds_ev ()) 34;
+  check_strict_desc_pos "XMAS-172" (Group_grids.xmas_172_bounds_ev ()) 173;
+  check_strict_desc_pos "SHEM-281" (Group_grids.shem_281_bounds_ev ()) 282;
+  check_strict_desc_pos "SHEM-361" (Group_grids.shem_361_bounds_ev ()) 362;
+  check_strict_desc_pos "ECCO-1968" (Group_grids.ecco_1968_bounds_ev ()) 1969;
+  Alcotest.(check bool)
+    "by_name resolves SHEM-281"
+    true
+    (Option.is_some (Group_grids.by_name "SHEM-281"));
+  Alcotest.(check bool)
+    "by_name resolves ecco_1968"
+    true
+    (Option.is_some (Group_grids.by_name "ecco_1968"));
+  Alcotest.(check bool)
+    "by_name rejects unknown"
+    true
+    (Option.is_none (Group_grids.by_name "not-a-grid"));
+  let s281 = Group_grids.shem_281_bounds_ev () in
+  let s361 = Group_grids.shem_361_bounds_ev () in
+  Alcotest.(check (float 1e-9)) "SHEM-281 lower bound" 1.100027e-4 s281.(281);
+  Alcotest.(check (float 1e-9)) "SHEM-361 lower bound" 1.100027e-4 s361.(361)
+;;
+
+let test_mf7_fixture_and_parallel_thermr () =
+  let path = "fixtures/endf_mf7_h_in_h2o_mini.endf" in
+  let text = Endf_record.read_file_string path in
+  match Mf7_thermal.parse_string text with
+  | Error e -> Alcotest.fail (Atome_error.Mf456.to_string e)
+  | Ok (_, None) -> Alcotest.fail "expected MT=4 in H_in_H2O fixture"
+  | Ok (mt2_opt, Some mt4) ->
+    Alcotest.(check int) "6 beta tables" 6 (Array.length mt4.beta_tables);
+    let mat : Mf7_thermal.thermal_material =
+      { name = "H_in_H2O"
+      ; preset = None
+      ; za = mt4.za
+      ; awr = mt4.awr
+      ; elastic = mt2_opt
+      ; inelastic = mt4
+      }
+    in
+    (* 36-group thermal grid triggers the parallel Par_endf.map path (nt >= 32). *)
+    let bounds =
+      Array.init 37 (fun i ->
+        let t = Float.of_int i /. 36.0 in
+        3.5 *. Float.exp (t *. Float.log (1.0e-4 /. 3.5)))
+    in
+    (match
+       Thermr.build_thermal_transfer
+         mat
+         ~temp_k:293.6
+         ~bounds_ev:bounds
+         ~max_l:1
+         ~n_energy_quad:2
+         ~n_mu_quad:4
+         ()
+     with
+     | Error e -> Alcotest.fail (Atome_error.Groupr.to_string e)
+     | Ok res ->
+       Alcotest.(check bool) "upscatter > 0" true (res.upscatter_entries > 0);
+       Alcotest.(check bool)
+         "parallel detailed balance < 1e-12"
+         true
+         (res.max_detailed_balance_err < 1e-12))
+;;
+
+let test_native_pipeline_schema_3_0_0_roundtrip () =
+  let tmp_root = Printf.sprintf "/tmp/atome_ndgen_s30_%d" (Unix.getpid ()) in
+  let rec rm_rf p =
+    if Sys.file_exists p
+    then
+      if Sys.is_directory p
+      then (
+        Array.iter (fun e -> rm_rf (Filename.concat p e)) (Sys.readdir p);
+        Sys.rmdir p)
+      else Sys.remove p
+  in
+  rm_rf tmp_root;
+  Sys.mkdir tmp_root 0o755;
+  Fun.protect
+    ~finally:(fun () -> rm_rf tmp_root)
+    (fun () ->
+      let pu_src = Filename.concat (Sys.getcwd ()) "fixtures/endfb80_pu241_real.endf" in
+      let tsl_src =
+        Filename.concat (Sys.getcwd ()) "fixtures/endf_mf7_h_in_h2o_mini.endf"
+      in
+      let dec_src = Filename.concat (Sys.getcwd ()) "fixtures/pu239_mf8_457.endf" in
+      let mg_cfg = Filename.concat tmp_root "mg.json" in
+      let mg_out = Filename.concat tmp_root "mg_out" in
+      let ce_cfg = Filename.concat tmp_root "ce.json" in
+      let ce_out = Filename.concat tmp_root "ce_out" in
+      let mg_json =
+        Printf.sprintf
+          "{\"library_id\":\"S30-MG\",\"endf_files\":[\"%s\"],\"decay_files\":[\"%s\"],\"energy_grid\":\"ecco33\",\"temperature_grid_k\":[293.6,600.0],\"sigma0_grid_b\":[1.0e10,10.0],\"legendre_order_max\":1,\"allow_upscatter\":true,\"reconr_err\":0.05,\"broadr_err\":0.05,\"broadr_emax_ev\":1.0e4,\"purr_bins\":8,\"purr_ladders\":8,\"tsl_files\":[{\"name\":\"H_in_H2O\",\"bound_zai\":10010,\"path\":\"%s\"}]}"
+          pu_src
+          dec_src
+          tsl_src
+      in
+      let write_str p s =
+        let oc = open_out_bin p in
+        output_string oc s;
+        close_out oc
+      in
+      write_str mg_cfg mg_json;
+      (match
+         Atome_bundle.Native_pipeline.build_native_mg_from_json
+           ~log:Atome_log.noop
+           ~cfg_path:mg_cfg
+           ~out_dir:mg_out
+       with
+       | Error e -> Alcotest.fail (Atome_error.App.to_string e)
+       | Ok _ ->
+         let manifest = Yojson.Safe.from_file (Filename.concat mg_out "manifest.json") in
+         let schema =
+           match manifest with
+           | `Assoc kv ->
+             (match List.assoc_opt "schema_version" kv with
+              | Some (`String s) -> s
+              | _ -> "")
+           | _ -> ""
+         in
+         Alcotest.(check string) "MG schema_version is 3.0.0" "3.0.0" schema;
+         (match Atome_bundle.Reader.read_bundle mg_out with
+          | Error e -> Alcotest.fail (Atome_error.Reader.to_string e)
+          | Ok b ->
+            Alcotest.(check bool)
+              "allow_upscatter round-tripped"
+              true
+              b.meta.allow_upscatter;
+            Alcotest.(check int)
+              "1 thermal scattering entry round-tripped"
+              1
+              (Array.length b.thermal_scattering);
+            Alcotest.(check string)
+              "TSL name H_in_H2O"
+              "H_in_H2O"
+              b.thermal_scattering.(0).name;
+            Alcotest.(check bool)
+              "TSL upscatter entries > 0"
+              true
+              (let csr = b.thermal_scattering.(0).scatter_l0_by_t.(0) in
+               let mutable up = 0 in
+               for dst = 0 to csr.n_rows - 1 do
+                 for idx = csr.indptr.(dst) to csr.indptr.(dst + 1) - 1 do
+                   if dst < csr.indices.(idx) && abs_float csr.values.(idx) > 0.0
+                   then up <- up + 1
+                 done
+               done;
+               up > 0)));
+      let ce_json =
+        Printf.sprintf
+          "{\"library_id\":\"S30-CE\",\"endf_files\":[\"%s\"],\"temperature_grid_k\":[293.6],\"reconr_err\":0.05,\"broadr_err\":0.05,\"broadr_emax_ev\":1.0e4,\"purr_bins\":8,\"purr_ladders\":8,\"tsl_files\":[{\"name\":\"H_in_H2O\",\"bound_zai\":10010,\"path\":\"%s\"}]}"
+          pu_src
+          tsl_src
+      in
+      write_str ce_cfg ce_json;
+      match
+        Atome_bundle.Native_pipeline.build_ce_from_json
+          ~log:Atome_log.noop
+          ~cfg_path:ce_cfg
+          ~out_dir:ce_out
+      with
+      | Error e -> Alcotest.fail (Atome_error.App.to_string e)
+      | Ok _ ->
+        (match Atome_bundle.Ce_reader.read_ce_bundle ce_out with
+         | Error e -> Alcotest.fail (Atome_error.Ce_validate.to_string e)
+         | Ok cb ->
+           Alcotest.(check int)
+             "CE bundle has 1 thermal scattering entry"
+             1
+             (Array.length cb.thermal_scattering);
+           Alcotest.(check string)
+             "CE TSL name H_in_H2O"
+             "H_in_H2O"
+             cb.thermal_scattering.(0).name))
+;;
+
 let suite =
   [ Alcotest.test_case "mf7_mt2_and_mt4_parsing" `Quick test_mf7_mt2_and_mt4_parsing
   ; Alcotest.test_case
@@ -615,5 +805,14 @@ let suite =
       "gaminr_mf12_13_15_and_energy_conservation"
       `Quick
       test_gaminr_mf12_13_15_and_energy_conservation
+  ; Alcotest.test_case "exact_group_grids" `Quick test_exact_group_grids
+  ; Alcotest.test_case
+      "mf7_fixture_and_parallel_thermr"
+      `Quick
+      test_mf7_fixture_and_parallel_thermr
+  ; Alcotest.test_case
+      "native_pipeline_schema_3_0_0_roundtrip"
+      `Quick
+      test_native_pipeline_schema_3_0_0_roundtrip
   ]
 ;;

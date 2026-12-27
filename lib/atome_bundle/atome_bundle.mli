@@ -4,7 +4,7 @@
 
 (* - constants section - *)
 
-(** Compiler package version string (e.g. ["0.1.0"]). *)
+(** Compiler package version string (e.g. ["0.2.0"]). *)
 val version : string
 
 (* - modules section - *)
@@ -22,6 +22,7 @@ module Synthetic = Synthetic
 module Escape_xs = Escape_xs
 module Core_spectrum = Core_spectrum
 module Subgroup = Subgroup
+module Tone_shielding = Tone_shielding
 module Collapse = Collapse
 module Sph = Sph
 module External_decks = External_decks

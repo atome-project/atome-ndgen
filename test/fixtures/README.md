@@ -16,3 +16,11 @@ Vendored as a compact real-world integration test fixture so `make test` and `ma
 - `MF=4`: `20` angular distribution sections
 - `MF=5`: `MT=16, 17, 18, 91, 455` secondary energy spectra
 - `MF=31/MT=456` and `MF=33/MT=2, 4, 16, 18, 102` real multigroup covariance blocks
+
+## `endf_mf7_h_in_h2o_mini.endf`
+
+- **Source:** Generated synthetic compact ENDF-6 `MF=7/MT=4` (`H_in_H2O`) thermal scattering law fixture (effective-temperature broadened symmetric `S(alpha, beta, T)`, `MAT=1`, `ZA=101`, `AWR=0.999167`, `SB=82.03 b`, `E_max=4.0 eV`, `T=[293.6 K, 600.0 K]`, 6 `beta` tables x 6 `alpha` knots)
+- **Size:** `3645` bytes (`45` lines)
+- **SHA-256:** `c40dd5df7d4acd15b2e1a88ad1da30971cdd344dab87cd96a63888dd4439202d`
+
+Exercises `Mf7_thermal`, `Thermr` (including parallel `Par_endf` thermal transfer), and Schema `3.0.0` / `3.0.0-ce` HDF5 round-trips in `Native_pipeline`.

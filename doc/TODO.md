@@ -57,7 +57,7 @@ make check-rocq-all
 - [x] Implement `LRF=3` (`Reich-Moore`) complex channel-matrix evaluator (needed for `U-235`, `U-238`, `Pu-239`, `Pu-240`).
 - [x] Implement `LRF=7` (`R-Matrix Limited`) evaluator for modern `JEFF-3.3` / `ENDF/B-VIII.1` structural/light nuclides (including incident elastic pair target spin extraction).
 - [x] Add structured `LRU=2` URR parsing (`LRF=1 LFW=0/1`, `LRF=2`) and optional knot thinning (`Reconr.thin_grid`, `Reconr.thin_nuclide`) preserving `<= err` relative error.
-- [ ] Cross-check all `22` `JEFF-3.3` Superphénix nuclides against `NJOY2016 RECONR` (`< 0.05%` pointwise, `< 0.01%` resonance integral). *(offline pipeline & harness ready; awaiting external JEFF-3.3 / NJOY2016 / OpenMC-ACE run)*
+- [ ] Cross-check all `22` `JEFF-3.3` Superphénix nuclides against `NJOY2016 RECONR` (`< 0.05%` pointwise, `< 0.01%` resonance integral). *(JEFF-3.3 v8b Colab run reached +22.9 pcm vs NJOY2016 on 3D 919-SA Superphénix and +0.5/+43.0/+71.0 pcm CE+URR parity in OpenMC 0.15.3; remaining: < 10 pcm closure, MF=32 resonance-parameter covariances, 8-nuclide ACE cross-validation, and Level 3 export-openmc-h5)*
 
 ---
 
@@ -66,7 +66,7 @@ make check-rocq-all
 - [x] Implement `lib/atome_endf/broadr.ml{,i}` with exact piecewise-linear Cullen-Weisbin kernel (`erf`/`erfc` + cancellation-free asymptotic tail expansion).
 - [x] Match `NJOY2016` `broadr` parameters (`err = 0.001`, `emax = 2.0e6 eV`, arbitrary ascending `temp_grid_k` in `293.6–2500 K`).
 - [x] Verify exact `1/v` cross-section invariance, semigroup composition (`T0 -> T1 -> T2` vs `T0 -> T2`), and `Par` domain parallelism across `(nuclide, T)` (`test/test_broadr_purr.ml`).
-- [ ] Pass `< 0.05%` pointwise parity vs `NJOY2016 BROADR` across all `22` `JEFF-3.3` nuclides. *(offline pipeline & harness ready; awaiting external JEFF-3.3 / NJOY2016 / OpenMC-ACE run)*
+- [ ] Pass `< 0.05%` pointwise parity vs `NJOY2016 BROADR` across all `22` `JEFF-3.3` nuclides. *(JEFF-3.3 v8b Colab run reached +22.9 pcm vs NJOY2016 on 3D 919-SA Superphénix and +0.5/+43.0/+71.0 pcm CE+URR parity in OpenMC 0.15.3; remaining: < 10 pcm closure, MF=32 resonance-parameter covariances, 8-nuclide ACE cross-validation, and Level 3 export-openmc-h5)*
 
 ---
 
@@ -75,8 +75,8 @@ make check-rocq-all
 - [x] Implement `lib/atome_endf/purr.ml{,i}` with deterministic counter-based `SplitMix64` (matching `atome-core` `C19` / `atome-mc` `L1_MC_Prng.v`), `20` probability bands, `64` resonance ladders, and Porter-Thomas/Wigner sampling.
 - [x] Implement `mf1_nubar.ml{,i}`, `mf4_angle.ml{,i}`, `mf5_energy.ml{,i}` (incl. `MT=455` delayed fission spectra), and `mf6_correlated.ml{,i}` (`LAW=1,2,6,7`).
 - [x] Implement `lib/atome_bundle/ce_{types,validate,writer,reader}.ml{,i}` emitting deterministic SHA-256-sealed `Schema 3.0.0-ce` bundles (including `nubar`, `mf4`, `mf5`, `mf6` round-trip) via `build-ce`.
-- [ ] Pass `<= 0.1%` URR self-shielding parity vs `NJOY2016 PURR` across `[1, 1e10]` barn dilutions. *(offline pipeline & harness ready; awaiting external JEFF-3.3 / NJOY2016 / OpenMC-ACE run)*
-- [ ] Pass **`8`-nuclide cross-validation** against `atome-mc-data`'s independent `ACE` ingestion path (`U-238`, `Pu-239`, `U-235`, `Na-23`, `Fe-56`, `B-10`, `Li-6`, `Li-7`). *(offline pipeline & harness ready; awaiting external JEFF-3.3 / NJOY2016 / OpenMC-ACE run)*
+- [ ] Pass `<= 0.1%` URR self-shielding parity vs `NJOY2016 PURR` across `[1, 1e10]` barn dilutions. *(JEFF-3.3 v8b Colab run reached +22.9 pcm vs NJOY2016 on 3D 919-SA Superphénix and +0.5/+43.0/+71.0 pcm CE+URR parity in OpenMC 0.15.3; remaining: < 10 pcm closure, MF=32 resonance-parameter covariances, 8-nuclide ACE cross-validation, and Level 3 export-openmc-h5)*
+- [ ] Pass **`8`-nuclide cross-validation** against `atome-mc-data`'s independent `ACE` ingestion path (`U-238`, `Pu-239`, `U-235`, `Na-23`, `Fe-56`, `B-10`, `Li-6`, `Li-7`). *(JEFF-3.3 v8b Colab run reached +22.9 pcm vs NJOY2016 on 3D 919-SA Superphénix and +0.5/+43.0/+71.0 pcm CE+URR parity in OpenMC 0.15.3; remaining: < 10 pcm closure, MF=32 resonance-parameter covariances, 8-nuclide ACE cross-validation, and Level 3 export-openmc-h5)*
 
 ---
 
@@ -85,7 +85,7 @@ make check-rocq-all
 - [x] Implement `lib/atome_endf/groupr.ml{,i}` (`iwt=4` analytic + `iwt=-4` 1D slowing-down flux calculator; `P0..P3` Gauss-Legendre elastic + `MF=6` continuum transfer matrices; `MT=259/452/455/456` + `MF=5/MT=455`) feeding existing `Collapse` + `Validate` + `Writer`.
 - [x] Implement `lib/atome_endf/mf3x_cov.ml{,i}` and `errorr_native.ml{,i}` (`MF=31/33/35` incl. direct `MF=35` §35.2 `LIST`s, `LB=5` symmetric, `LB=6` rectangular, and `NC` `LTY=0` linear combinations) feeding existing `Covariance.psd_clip` + Cholesky packing.
 - [x] Add `build-native-mg` CLI subcommand and `--no-njoy` flag to `scripts/colab_jeff33_pipeline.sh` (verified `--dry-run --no-njoy --skip-openmc`).
-- [ ] Verify `<= 0.05%` multigroup XS parity, `<= 1e-4` covariance rel norm, `< 10 pcm` Superphénix reactivity parity, byte-identical macOS/Linux SHA-256, and `>= 10x` multicore speedup via `scripts/bench_njoy_parity.sh`. *(offline pipeline & harness ready; awaiting external JEFF-3.3 / NJOY2016 / OpenMC-ACE run)*
+- [ ] Verify `<= 0.05%` multigroup XS parity, `<= 1e-4` covariance rel norm, `< 10 pcm` Superphénix reactivity parity, byte-identical macOS/Linux SHA-256, and `>= 10x` multicore speedup via `scripts/bench_njoy_parity.sh`. *(JEFF-3.3 v8b Colab run reached +22.9 pcm vs NJOY2016 on 3D 919-SA Superphénix and +0.5/+43.0/+71.0 pcm CE+URR parity in OpenMC 0.15.3; remaining: < 10 pcm closure, MF=32 resonance-parameter covariances, 8-nuclide ACE cross-validation, and Level 3 export-openmc-h5)*
 
 ---
 

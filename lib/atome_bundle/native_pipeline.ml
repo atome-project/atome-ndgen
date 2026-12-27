@@ -283,98 +283,161 @@ let build_ce_from_json ~log ~(cfg_path : string) ~(out_dir : string)
         ; sigma0_b = [||]
         }
       in
-      compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p
-      |> Result.map_error (fun e -> Atome_error.App.File_context { path = p; cause = e })
+      match compile_one_endf ~inner_dom ~recon_cfg ~broad_cfg ~purr_cfg p with
+      | Error e -> Error (Atome_error.App.File_context { path = p; cause = e })
+      | Ok c ->
+        (* Stream conversion immediately so recon/broadened/MF3-6/3x are freed per
+           nuclide. *)
+        let local_es = c.recon.total.grid.energies_ev in
+        let temps =
+          Array.mapi
+            (fun ti (tk, nuc) ->
+              let interp_on (g : Reconr.pointwise_xs) =
+                let n = Array.length local_es in
+                let es = g.energies_ev in
+                let ss = g.sigma_b in
+                let ng = Array.length es in
+                let out = Array.make n 0.0 in
+                if ng = 0
+                then out
+                else (
+                  let last = ng - 1 in
+                  let mutable cur = 0 in
+                  for k = 0 to n - 1 do
+                    let e = local_es.(k) in
+                    let v =
+                      if e <= es.(0)
+                      then ss.(0)
+                      else if e >= es.(last)
+                      then ss.(last)
+                      else (
+                        while cur + 1 < last && es.(cur + 1) <= e do
+                          cur <- cur + 1
+                        done;
+                        let e0 = es.(cur) in
+                        let e1 = es.(cur + 1) in
+                        if e1 <= e0
+                        then ss.(cur)
+                        else
+                          ss.(cur)
+                          +. ((ss.(cur + 1) -. ss.(cur)) *. (e -. e0) /. (e1 -. e0)))
+                    in
+                    out.(k) <- (if v > 0.0 then v else 0.0)
+                  done;
+                  out)
+              in
+              let el = interp_on nuc.Reconr.elastic in
+              let cp = interp_on nuc.capture in
+              let fs = interp_on nuc.fission in
+              let ot = interp_on nuc.other in
+              let tot =
+                Array.init (Array.length local_es) (fun k ->
+                  el.(k) +. cp.(k) +. fs.(k) +. ot.(k))
+              in
+              let xs_by_mt =
+                [| 1, tot; 2, el; 102, cp; 18, fs |]
+                |> fun base ->
+                if Array.exists (fun v -> v > 0.0) ot
+                then Array.append base [| 4, ot |]
+                else base
+              in
+              { Ce_types.temp_k = tk
+              ; xs_by_mt
+              ; urr = flatten_prob_tables c.urr_by_temp.(ti)
+              })
+            c.broadened
+        in
+        Ok
+          { Ce_types.zai = c.zai
+          ; awr = c.awr
+          ; q_fission_ev = Units.ev c.q_fission_ev
+          ; energy_grid_ev = Units.ev_array local_es
+          ; union_grid_idx = [||]
+          ; temps
+          ; nubar = build_ce_nubar c.nubars
+          ; mf4 = build_ce_mf4 c.mf4
+          ; mf5 = build_ce_mf5 c.mf5
+          ; mf6 = build_ce_mf6 c.mf6
+          }
     in
     let* compiled, _outer_dom, _inner_dom =
       partition_and_compile_endf ~total_dom ~files:endf_files ~run_file
     in
     let sorted =
       List.sort
-        (fun (a : compiled_endf) (b : compiled_endf) ->
+        (fun (a : Ce_types.ce_nuclide) (b : Ce_types.ce_nuclide) ->
           Int.compare (Nuclide_id.to_int a.zai) (Nuclide_id.to_int b.zai))
         compiled
     in
     let union_f =
       build_union_grid
-        (List.map (fun (c : compiled_endf) -> c.recon.total.grid.energies_ev) sorted)
+        (List.map
+           (fun (n : Ce_types.ce_nuclide) -> Units.float_array_of_ev n.energy_grid_ev)
+           sorted)
     in
     let ce_nuclides =
       Array.of_list
         (List.map
-           (fun (c : compiled_endf) ->
-             let local_es = c.recon.total.grid.energies_ev in
-             let union_grid_idx = build_union_idx union_f local_es in
-             let temps =
-               Array.mapi
-                 (fun ti (tk, nuc) ->
-                   let interp_on (g : Reconr.pointwise_xs) =
-                     let n = Array.length local_es in
-                     let es = g.energies_ev in
-                     let ss = g.sigma_b in
-                     let ng = Array.length es in
-                     let out = Array.make n 0.0 in
-                     if ng = 0
-                     then out
-                     else (
-                       let last = ng - 1 in
-                       let mutable cur = 0 in
-                       for k = 0 to n - 1 do
-                         let e = local_es.(k) in
-                         let v =
-                           if e <= es.(0)
-                           then ss.(0)
-                           else if e >= es.(last)
-                           then ss.(last)
-                           else (
-                             while cur + 1 < last && es.(cur + 1) <= e do
-                               cur <- cur + 1
-                             done;
-                             let e0 = es.(cur) in
-                             let e1 = es.(cur + 1) in
-                             if e1 <= e0
-                             then ss.(cur)
-                             else
-                               ss.(cur)
-                               +. ((ss.(cur + 1) -. ss.(cur)) *. (e -. e0) /. (e1 -. e0)))
-                         in
-                         out.(k) <- (if v > 0.0 then v else 0.0)
-                       done;
-                       out)
-                   in
-                   let el = interp_on nuc.Reconr.elastic in
-                   let cp = interp_on nuc.capture in
-                   let fs = interp_on nuc.fission in
-                   let ot = interp_on nuc.other in
-                   let tot =
-                     Array.init (Array.length local_es) (fun k ->
-                       el.(k) +. cp.(k) +. fs.(k) +. ot.(k))
-                   in
-                   let xs_by_mt =
-                     [| 1, tot; 2, el; 102, cp; 18, fs |]
-                     |> fun base ->
-                     if Array.exists (fun v -> v > 0.0) ot
-                     then Array.append base [| 4, ot |]
-                     else base
-                   in
-                   { Ce_types.temp_k = tk
-                   ; xs_by_mt
-                   ; urr = flatten_prob_tables c.urr_by_temp.(ti)
-                   })
-                 c.broadened
-             in
-             { Ce_types.zai = c.zai
-             ; awr = c.awr
-             ; q_fission_ev = Units.ev c.q_fission_ev
-             ; energy_grid_ev = Units.ev_array local_es
-             ; union_grid_idx
-             ; temps
-             ; nubar = build_ce_nubar c.nubars
-             ; mf4 = build_ce_mf4 c.mf4
-             ; mf5 = build_ce_mf5 c.mf5
-             ; mf6 = build_ce_mf6 c.mf6
-             })
+           (fun (n : Ce_types.ce_nuclide) ->
+             let local_es = Units.float_array_of_ev n.energy_grid_ev in
+             { n with union_grid_idx = build_union_idx union_f local_es })
            sorted)
+    in
+    let tsl_entries =
+      List.map
+        (fun (name, bound_zai, p) -> name, bound_zai, resolve_rel base_dir p)
+        (get_tsl_entries json "tsl_files")
+    in
+    let ce_thermal_scattering =
+      Array.of_list
+        (List.filter_map
+           (fun (name, bound_zai, path) ->
+             if not (Sys.file_exists path)
+             then None
+             else (
+               let text = Endf_record.read_file_string path in
+               match Mf7_thermal.parse_string text with
+               | Ok (mt2_opt, Some mt4) ->
+                 let nt = Array.length mt4.beta_tables in
+                 let temps = if nt > 0 then mt4.beta_tables.(0).temps_k else [||] in
+                 let alpha_grid = if nt > 0 then mt4.beta_tables.(0).alphas else [||] in
+                 let beta_grid =
+                   Array.map
+                     (fun (bt : Mf7_thermal.beta_table) -> bt.beta)
+                     mt4.beta_tables
+                 in
+                 let n_t = Array.length temps in
+                 let n_a = Array.length alpha_grid in
+                 let s_alpha_beta = Array.make (n_t * nt * n_a) 0.0 in
+                 for bi = 0 to nt - 1 do
+                   let bt = mt4.beta_tables.(bi) in
+                   for ti = 0 to min n_t (Array.length bt.values) - 1 do
+                     let row = bt.values.(ti) in
+                     for ai = 0 to min n_a (Array.length row) - 1 do
+                       s_alpha_beta.((((ti * nt) + bi) * n_a) + ai) <- row.(ai)
+                     done
+                   done
+                 done;
+                 let elastic_e_ev, elastic_xs_b =
+                   match mt2_opt with
+                   | Some { data = Mf7_thermal.Coherent c; _ } -> c.bragg_edges_ev, [||]
+                   | Some { data = Mf7_thermal.Incoherent inc; _ } ->
+                     inc.debye_waller.x, inc.debye_waller.y
+                   | None -> [||], [||]
+                 in
+                 Some
+                   { Ce_types.name
+                   ; bound_zai
+                   ; temperatures_k = temps
+                   ; alpha_grid
+                   ; beta_grid
+                   ; s_alpha_beta
+                   ; elastic_e_ev
+                   ; elastic_xs_b
+                   ; e_max_ev = mt4.e_max_ev
+                   }
+               | _ -> None))
+           tsl_entries)
     in
     let ce_bundle =
       { Ce_types.meta =
@@ -385,6 +448,7 @@ let build_ce_from_json ~log ~(cfg_path : string) ~(out_dir : string)
           ; union_energy_grid_ev = Units.ev_array union_f
           }
       ; nuclides = ce_nuclides
+      ; thermal_scattering = ce_thermal_scattering
       }
     in
     [%log.t.info
@@ -413,9 +477,13 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
          (Config_json_error { path = cfg_path; detail = "empty endf_files" }))
   else (
     let bounds_f =
-      Option.value
-        ~default:Synthetic.ecco33_bounds_ev
-        (get_float_array_opt json "energy_bounds_ev")
+      match get_float_array_opt json "energy_bounds_ev" with
+      | Some b -> b
+      | None ->
+        (match get_string_opt json "energy_grid" with
+         | Some name ->
+           Option.value ~default:Synthetic.ecco33_bounds_ev (Group_grids.by_name name)
+         | None -> Synthetic.ecco33_bounds_ev)
     in
     let bounds_q = Units.ev_array bounds_f in
     let temps_f =
@@ -430,6 +498,12 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
     let sigma0_b = Units.barn_array s0_f in
     let l_max = get_int_default json "legendre_order_max" 1 in
     let with_cov = get_bool_default json "with_covariances" false in
+    let tsl_entries =
+      List.map
+        (fun (name, bound_zai, p) -> name, bound_zai, resolve_rel base_dir p)
+        (get_tsl_entries json "tsl_files")
+    in
+    let allow_upscatter = get_bool_default json "allow_upscatter" (tsl_entries <> []) in
     let region_ids =
       match get_string_list json "region_ids" with
       | [] -> [| "core" |]
@@ -699,6 +773,67 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
       | None -> Pipeline_ingest.jeff_default_delayed_lambda
     in
     let i_del = Array.length delayed_lambda_s_inv in
+    let decay_files =
+      List.map (resolve_rel base_dir) (get_string_list json "decay_files")
+    in
+    let indep_yield_files =
+      List.map (resolve_rel base_dir) (get_string_list json "indep_yield_files")
+    in
+    let cum_yield_files =
+      List.map (resolve_rel base_dir) (get_string_list json "cum_yield_files")
+    in
+    let sf_yield_files =
+      List.map (resolve_rel base_dir) (get_string_list json "sf_yield_files")
+    in
+    let d_tbl = Hashtbl.create 32 in
+    List.iter
+      (fun p ->
+        if Sys.file_exists p
+        then (
+          match Mf8_mt457.parse_file ~log p with
+          | Ok items ->
+            List.iter
+              (fun (dd : Mf8_mt457.decay_data) ->
+                Hashtbl.replace d_tbl (Nuclide_id.to_int dd.zai) dd)
+              items
+          | Error _ -> ()))
+      decay_files;
+    let load_yields ~target_mt tbl files =
+      List.iter
+        (fun p ->
+          if Sys.file_exists p
+          then (
+            match Mf8_mt454_459.parse_file ~target_mt p with
+            | Ok items ->
+              List.iter
+                (fun (y : Mf8_mt454_459.yield_table) ->
+                  Hashtbl.replace tbl (Nuclide_id.to_int y.zai) y)
+                items
+            | Error _ -> ()))
+        files
+    in
+    let iy_tbl = Hashtbl.create 16 in
+    let cy_tbl = Hashtbl.create 16 in
+    let sf_tbl = Hashtbl.create 16 in
+    load_yields ~target_mt:454 iy_tbl indep_yield_files;
+    load_yields ~target_mt:459 cy_tbl cum_yield_files;
+    List.iter
+      (fun p ->
+        if Sys.file_exists p
+        then (
+          let parsed =
+            match Mf8_mt454_459.parse_file ~target_mt:454 p with
+            | Ok (_ :: _ as items) -> Ok items
+            | _ -> Mf8_mt454_459.parse_file ~target_mt:459 p
+          in
+          match parsed with
+          | Ok items ->
+            List.iter
+              (fun (y : Mf8_mt454_459.yield_table) ->
+                Hashtbl.replace sf_tbl (Nuclide_id.to_int y.zai) y)
+              items
+          | Error _ -> ()))
+      sf_yield_files;
     let empty_decay = { mode_id = [||]; target_zais = [||]; branching_ratios = [||] } in
     let empty_trans = { rx_id = [||]; target_zais = [||]; isomeric_ratios = [||] } in
     let empty_fy =
@@ -732,6 +867,40 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
                match Pipeline_ingest.default_kappa_capture_ev z with
                | Some ev -> Units.ev ev
                | None -> Units.ev 0.0
+             in
+             let decay_lambda_s_inv, lambda_sf_s_inv, decay_branching =
+               match Hashtbl.find_opt d_tbl z with
+               | Some dd ->
+                 ( dd.decay_lambda
+                 , dd.lambda_sf
+                 , { mode_id = Array.map (fun m -> m.Mf8_mt457.mode_id) dd.modes
+                   ; target_zais = Array.map (fun m -> m.Mf8_mt457.target_zai) dd.modes
+                   ; branching_ratios =
+                       Array.map (fun m -> m.Mf8_mt457.branching_ratio) dd.modes
+                   } )
+               | None -> Units.s_inv 0.0, Units.s_inv 0.0, empty_decay
+             in
+             let transmutation_branching =
+               match Pipeline_ingest.build_transmutation_for_nuclide ~zai:z ~gn ~g [] with
+               | Ok tb -> tb
+               | Error _ -> empty_trans
+             in
+             let fission_yields =
+               match
+                 Mf8_mt454_459.merge_indep_cum
+                   ~indep:(Hashtbl.find_opt iy_tbl z)
+                   ~cum:(Hashtbl.find_opt cy_tbl z)
+                   ~sf:(Hashtbl.find_opt sf_tbl z)
+               with
+               | Ok (inc_e, pz, iy, cy, sfpz, sfy) ->
+                 { incident_energies_ev = inc_e
+                 ; product_zais = pz
+                 ; indep_yields = iy
+                 ; cum_yields = cy
+                 ; sf_product_zais = sfpz
+                 ; sf_yields = sfy
+                 }
+               | Error _ -> empty_fy
              in
              let chi_delayed =
                if not is_fiss
@@ -777,8 +946,8 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
              in
              { zai = gn.zai
              ; atomic_mass_amu = gn.atomic_mass_amu
-             ; decay_lambda_s_inv = Units.s_inv 0.0
-             ; lambda_sf_s_inv = Units.s_inv 0.0
+             ; decay_lambda_s_inv
+             ; lambda_sf_s_inv
              ; kappa_prompt_ev
              ; kappa_decay_ev
              ; kappa_capture_ev
@@ -790,9 +959,9 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
              ; chi_delayed
              ; nu_prompt = gn.nu_prompt
              ; nu_delayed
-             ; decay_branching = empty_decay
-             ; transmutation_branching = empty_trans
-             ; fission_yields = empty_fy
+             ; decay_branching
+             ; transmutation_branching
+             ; fission_yields
              })
            sorted)
     in
@@ -820,6 +989,70 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
                  (List.map (fun (zai, _, _, _, _, _) -> Nuclide_id.to_int zai) sorted)
                tapes))
     in
+    let thermal_scattering =
+      Array.of_list
+        (List.filter_map
+           (fun (name, bound_zai, path) ->
+             if not (Sys.file_exists path)
+             then None
+             else (
+               let text = Endf_record.read_file_string path in
+               match Mf7_thermal.parse_string text with
+               | Ok (elastic, Some inelastic) ->
+                 let mat : Mf7_thermal.thermal_material =
+                   { name
+                   ; preset = None
+                   ; za = inelastic.za
+                   ; awr = inelastic.awr
+                   ; elastic
+                   ; inelastic
+                   }
+                 in
+                 let nt = Array.length temps_f in
+                 let l0_arr =
+                   Array.make
+                     nt
+                     { n_rows = g
+                     ; n_cols = g
+                     ; indptr = Array.make (g + 1) 0
+                     ; indices = [||]
+                     ; values = [||]
+                     }
+                 in
+                 let l1_arr = Array.copy l0_arr in
+                 let mutable ok = true in
+                 for ti = 0 to nt - 1 do
+                   match
+                     Thermr.build_thermal_transfer
+                       mat
+                       ~temp_k:temps_f.(ti)
+                       ~bounds_ev:bounds_f
+                       ~max_l:(min 1 l_max)
+                       ~e_max_ev:inelastic.e_max_ev
+                       ()
+                   with
+                   | Ok res ->
+                     if Array.length res.scatter_l > 0
+                     then l0_arr.(ti) <- to_bundle_csr res.scatter_l.(0);
+                     if Array.length res.scatter_l > 1
+                     then l1_arr.(ti) <- to_bundle_csr res.scatter_l.(1)
+                   | Error _ -> ok <- false
+                 done;
+                 if ok
+                 then
+                   Some
+                     { name
+                     ; bound_zai
+                     ; temperatures_k = Array.copy temps_f
+                     ; e_max_ev = inelastic.e_max_ev
+                     ; scatter_l0_by_t = l0_arr
+                     ; scatter_l1_by_t = l1_arr
+                     }
+                 else None
+               | _ -> None))
+           tsl_entries)
+    in
+    let eff_upscatter = allow_upscatter || Array.length thermal_scattering > 0 in
     let bundle =
       { meta =
           { library_id
@@ -830,7 +1063,7 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
           ; energy_bounds_ev = bounds_q
           ; delayed_lambda_s_inv
           ; legendre_order_max = l_max
-          ; allow_upscatter = false
+          ; allow_upscatter = eff_upscatter
           ; temperature_grid_k = temps_k
           ; sigma0_grid_b = sigma0_b
           ; region_ids
@@ -845,6 +1078,7 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
       ; nuclides
       ; region_nuclides = [||]
       ; covariances
+      ; thermal_scattering
       }
     in
     Result.map_error

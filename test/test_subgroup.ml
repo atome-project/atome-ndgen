@@ -626,6 +626,134 @@ let qcheck_fit_2band_invariants =
       && st.max_abs_err < 1e-6)
 ;;
 
+let test_sauer_carlvik_and_tone_shielding () =
+  (* 1. Sauer square & hex Dancoff factors *)
+  let c_sq =
+    Escape_xs.sauer_dancoff_square
+      ~fuel_radius_cm:0.4096
+      ~clad_outer_cm:0.475
+      ~pitch_cm:1.26
+      ~sigma_mod_cm_inv:1.45
+      ~sigma_clad_cm_inv:0.0
+  in
+  let c_sq_clad =
+    Escape_xs.sauer_dancoff_square
+      ~fuel_radius_cm:0.4096
+      ~clad_outer_cm:0.475
+      ~pitch_cm:1.26
+      ~sigma_mod_cm_inv:1.45
+      ~sigma_clad_cm_inv:0.35
+  in
+  let c_hx =
+    Escape_xs.sauer_dancoff_hex
+      ~fuel_radius_cm:0.4096
+      ~clad_outer_cm:0.475
+      ~pitch_cm:1.26
+      ~sigma_mod_cm_inv:1.45
+      ~sigma_clad_cm_inv:0.0
+  in
+  Alcotest.(check bool) "Sauer square in (0,1)" true (c_sq > 0.0 && c_sq < 1.0);
+  Alcotest.(check bool) "Sauer hex in (0,1)" true (c_hx > 0.0 && c_hx < 1.0);
+  Alcotest.(check bool) "clad attenuates Dancoff" true (c_sq_clad < c_sq);
+  (* 2. Carlvik two-term exact algebraic identities *)
+  let b1_0, a1_0, b2_0, a2_0 =
+    Escape_xs.carlvik_two_term ~dancoff:0.0 ~mean_chord_cm:0.8192
+  in
+  Alcotest.(check (float 1e-12)) "C=0 beta1=2" 2.0 b1_0;
+  Alcotest.(check (float 1e-12)) "C=0 alpha1=2" 2.0 a1_0;
+  Alcotest.(check (float 1e-12)) "C=0 beta2=-1" (-1.0) b2_0;
+  Alcotest.(check (float 1e-12)) "C=0 alpha2=3" 3.0 a2_0;
+  List.iter
+    (fun c ->
+      let b1, a1, b2, a2 = Escape_xs.carlvik_two_term ~dancoff:c ~mean_chord_cm:0.8192 in
+      Alcotest.(check (float 1e-12)) "b1 + b2 = 1" 1.0 (b1 +. b2);
+      Alcotest.(check bool) "a1 > 0 && a2 > a1" true (a1 > 0.0 && a2 > a1);
+      let se_blk =
+        Escape_xs.carlvik_sigma_e ~dancoff:c ~mean_chord_cm:0.8192 ~sigma_f_cm_inv:1e9
+      in
+      let se_exp = (1.0 -. c) /. 0.8192 in
+      Alcotest.(check (float 1e-6)) "Carlvik black limit" se_exp se_blk)
+    [ 0.0; 0.25; 0.5; 0.75 ];
+  (* 3. Tone 2D annular collision probabilities: reciprocity & conservation < 1e-12 *)
+  let radii = Tone_shielding.equal_area_radii ~r_outer_cm:0.4096 ~n_rings:8 in
+  let sigs = Array.init 8 (fun i -> 0.8 +. (0.5 *. Float.of_int i)) in
+  let p_ij, p_esc, vols, rec_err, row_err =
+    Tone_shielding.annular_collision_probabilities
+      ~radii_cm:radii
+      ~sigma_t_cm_inv:sigs
+      ~dancoff:0.35
+  in
+  Alcotest.(check int) "8x8 P_ij" 64 (Array.length p_ij);
+  Alcotest.(check int) "8 P_esc" 8 (Array.length p_esc);
+  Alcotest.(check int) "8 equal volumes" 8 (Array.length vols);
+  Alcotest.(check bool) "reciprocity err < 1e-12" true (rec_err < 1e-12);
+  Alcotest.(check bool) "row conservation err < 1e-12" true (row_err < 1e-12);
+  (* 4. 8-ring Gd2O3 onion-ring shielding: sigma0(outer) > sigma0(inner) *)
+  let rings =
+    Array.map
+      (fun r_out ->
+        { Tone_shielding.r_outer_cm = r_out
+        ; nuclide_densities = [ 922380, 0.022; 641550, 0.002; 80160, 0.048 ]
+        ; sigma_t_by_nuclide = [ 922380, 11.0; 641550, 5000.0; 80160, 3.8 ]
+        })
+      radii
+  in
+  let f_total ~ring:_ ~zai ~sigma0_b =
+    if zai = 641550
+    then Float.sqrt (sigma0_b /. (sigma0_b +. 200.0))
+    else if zai = 922380
+    then Float.sqrt (sigma0_b /. (sigma0_b +. 20.0))
+    else 1.0
+  in
+  let res = Tone_shielding.solve_tone_pincell ~rings ~dancoff:0.35 ~f_total () in
+  Alcotest.(check bool) "Tone converged" true res.converged;
+  let _, s0_in_lst = res.sigma0_by_ring_nuclide.(0) in
+  let _, s0_out_lst = res.sigma0_by_ring_nuclide.(7) in
+  let s0_gd_in = List.assoc 641550 s0_in_lst in
+  let s0_gd_out = List.assoc 641550 s0_out_lst in
+  Alcotest.(check bool) "Gd-155 sigma0(outer) > sigma0(inner)" true (s0_gd_out > s0_gd_in);
+  (* 5. solve_bondarenko_mixture_het increases background sigma0 vs homogeneous *)
+  let b = Synthetic.make_two_group_analytic () in
+  let grid = Collapse.build_ss_grid b in
+  match Collapse.resolve_rx_indices ~fn_name:"test_het" b with
+  | Error e -> Alcotest.fail (Atome_error.Collapse.to_string e)
+  | Ok rx ->
+    let ng = Array.length b.meta.energy_bounds_ev - 1 in
+    let i_del = Array.length b.meta.delayed_lambda_s_inv in
+    let active = [| b.nuclides.(0), 0.02; b.nuclides.(1), 0.01 |] in
+    let st_hom =
+      Collapse.solve_bondarenko_mixture_opt
+        ~pchip_s0:true
+        ~subgroup_mutual:0
+        ~energy_bounds_ev:b.meta.energy_bounds_ev
+        ~i_del
+        ~grid
+        ~rx
+        ~ng
+        ~temp_k:900.0
+        ~all_nuclides:b.nuclides
+        ~active
+    in
+    let st_het =
+      Collapse.solve_bondarenko_mixture_het
+        ~sigma_e_cm_inv:(Array.make ng 1.5)
+        ~pchip_s0:true
+        ~subgroup_mutual:0
+        ~energy_bounds_ev:b.meta.energy_bounds_ev
+        ~i_del
+        ~grid
+        ~rx
+        ~ng
+        ~temp_k:900.0
+        ~all_nuclides:b.nuclides
+        ~active
+    in
+    Alcotest.(check bool)
+      "het sigma_e increases background sigma0"
+      true
+      (st_het.s0_by_k.(0) > st_hom.s0_by_k.(0))
+;;
+
 let suite =
   [ "pchip_monotone_and_exact_linear", `Quick, test_pchip_monotone_and_exact_linear
   ; "exact_2band_and_3band_recovery", `Quick, test_exact_2band_and_3band_recovery
@@ -640,6 +768,7 @@ let suite =
   ; ( "collapse_subgroup_mutual_and_rr_preserve"
     , `Quick
     , test_collapse_subgroup_mutual_and_rr_preserve )
+  ; "sauer_carlvik_and_tone_shielding", `Quick, test_sauer_carlvik_and_tone_shielding
   ; QCheck_alcotest.to_alcotest qcheck_pchip_monotone_shape_preserving
   ; QCheck_alcotest.to_alcotest qcheck_fit_2band_invariants
   ]

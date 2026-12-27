@@ -129,6 +129,22 @@ val solve_bondarenko_mixture
   -> active:(nuclide_data * float) array
   -> region_macro_state
 
+(** Variant of [solve_bondarenko_mixture_opt] incorporating a per-group heterogeneous
+    escape cross-section [sigma_e_cm_inv] [cm^-1] into the Bondarenko background. *)
+val solve_bondarenko_mixture_het
+  :  sigma_e_cm_inv:float array
+  -> pchip_s0:bool
+  -> subgroup_mutual:int
+  -> energy_bounds_ev:Units.ev Units.qty array
+  -> i_del:int
+  -> grid:ss_grid
+  -> rx:rx_indices
+  -> ng:int
+  -> temp_k:float
+  -> all_nuclides:nuclide_data array
+  -> active:(nuclide_data * float) array
+  -> region_macro_state
+
 (** Variant of [solve_bondarenko_mixture] enabling PCHIP [ln(sigma0)] and/or multi-nuclide
     subgroup mutual resonance shielding ([subgroup_mutual = 0 | 2 | 3]; subgroup mutual
     shielding activates only on fine grids with [ng >= 100] and is a no-op on coarse

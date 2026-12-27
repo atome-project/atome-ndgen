@@ -74,6 +74,7 @@ let prism_escape_terms = Collapse_escape.prism_escape_terms
 let colorset_channel_current = Collapse_escape.colorset_channel_current
 let resolve_rx_indices = Collapse_shielding.resolve_rx_indices
 let build_ss_grid = Collapse_shielding.build_ss_grid
+let solve_bondarenko_mixture_het = Collapse_shielding.solve_bondarenko_mixture_het
 let solve_bondarenko_mixture_opt = Collapse_shielding.solve_bondarenko_mixture_opt
 let solve_bondarenko_mixture = Collapse_shielding.solve_bondarenko_mixture
 let dense_to_csr = Collapse_condense.dense_to_csr

@@ -230,6 +230,7 @@ let thaw_bundle (fb : frozen_bundle) : bundle =
   ; nuclides = Array.map thaw_nuclide (Iarray.to_array fb.fb_nuclides)
   ; region_nuclides = [||]
   ; covariances = [||]
+  ; thermal_scattering = [||]
   }
 ;;
 

@@ -140,6 +140,7 @@ let test_ce_bundle_roundtrip_and_determinism () =
         ; union_energy_grid_ev = Array.map Units.ev es
         }
     ; nuclides = [| nuc |]
+    ; thermal_scattering = [||]
     }
   in
   let dir1 = Filename.temp_file "atome_ce_1_" "" in

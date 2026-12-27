@@ -415,6 +415,52 @@ let read_exn ~validate ~verify_sha256 dir =
                  ; clip_frobenius_rel = scalar_f fid (prefix ^ "/clip_frobenius_rel")
                  })
                cov_zais)
+      ; thermal_scattering =
+          (let names =
+             match json with
+             | `Assoc kv ->
+               (match List.assoc_opt "thermal_scattering_names" kv with
+                | Some (`List xs) ->
+                  List.filter_map
+                    (function
+                      | `String s -> Some s
+                      | _ -> None)
+                    xs
+                | _ -> [])
+             | _ -> []
+           in
+           Array.of_list
+             (List.map
+                (fun name ->
+                  let tpfx = "/thermal_scattering/" ^ name in
+                  let bound_zai = (Hdf5.read_int_flat fid (tpfx ^ "/bound_zai")).(0) in
+                  let temperatures_k = f64_any fid (tpfx ^ "/temperatures_k") in
+                  let e_max_ev = scalar_f fid (tpfx ^ "/e_max_ev") in
+                  let nt = Array.length temperatures_k in
+                  let read_ts_csr kind ti =
+                    let mpfx = Printf.sprintf "%s/%s_t%d" tpfx kind ti in
+                    if Hdf5.exists fid (mpfx ^ "/indptr")
+                    then (
+                      let indptr = ints_any fid (mpfx ^ "/indptr") in
+                      let indices = ints_any fid (mpfx ^ "/indices") in
+                      let values = f64_any fid (mpfx ^ "/values") in
+                      { n_rows = d.g; n_cols = d.g; indptr; indices; values })
+                    else
+                      { n_rows = d.g
+                      ; n_cols = d.g
+                      ; indptr = Array.make (d.g + 1) 0
+                      ; indices = [||]
+                      ; values = [||]
+                      }
+                  in
+                  { name
+                  ; bound_zai
+                  ; temperatures_k
+                  ; e_max_ev
+                  ; scatter_l0_by_t = Array.init nt (read_ts_csr "scatter_l0")
+                  ; scatter_l1_by_t = Array.init nt (read_ts_csr "scatter_l1")
+                  })
+                names))
       })
   in
   if validate

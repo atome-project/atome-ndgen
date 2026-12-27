@@ -93,65 +93,11 @@ let gl8_w : float iarray =
 
 (* - energy grids section - *)
 
-(** Builds a strictly descending log-piecewise energy grid from ascending-count segments
-    [(e_hi, e_lo, n_subgroups)] with exact endpoint preservation. *)
-let build_descending_grid (segments : (float * float * int) array) : float array =
-  let mutable total = 1 in
-  for i = 0 to Array.length segments - 1 do
-    let _, _, k = segments.(i) in
-    total <- total + k
-  done;
-  let out = Array.make total 0.0 in
-  let mutable pos = 0 in
-  for i = 0 to Array.length segments - 1 do
-    let e_hi, e_lo, k = segments.(i) in
-    if i = 0
-    then (
-      out.(0) <- e_hi;
-      pos <- 1);
-    let log_hi = log e_hi in
-    let log_lo = log e_lo in
-    for j = 1 to k do
-      let v =
-        if j = k
-        then e_lo
-        else exp (log_hi +. (float_of_int j /. float_of_int k *. (log_lo -. log_hi)))
-      in
-      out.(pos) <- v;
-      pos <- pos + 1
-    done
-  done;
-  out
-;;
+(* XMAS-172: 172 groups (173 bounds), exact CEA/WIMS table (NJOY ign=18). *)
+let xmas_172_bounds_ev () : float array = Group_grids.xmas_172_bounds_ev ()
 
-(* XMAS-172: 172 groups (173 bounds), 19.64e6 eV -> 1.0e-5 eV. Segment sum: 28 + 20 + 24 +
-   28 + 20 + 24 + 28 = 172. *)
-let xmas_172_bounds_ev () : float array =
-  build_descending_grid
-    [| 19.64e6, 1.0e5, 28
-     ; 1.0e5, 1.0e3, 20
-     ; 1.0e3, 4.0, 24
-     ; 4.0, 0.625, 28
-     ; 0.625, 0.14, 20
-     ; 0.14, 0.0253, 24
-     ; 0.0253, 1.0e-5, 28
-    |]
-;;
-
-(* SHEM-361: 361 groups (362 bounds), 20.0e6 eV -> 1.0e-5 eV. Segment sum: 40 + 42 + 65 +
-   78 + 44 + 34 + 28 + 30 = 361. *)
-let shem_361_bounds_ev () : float array =
-  build_descending_grid
-    [| 20.0e6, 1.0e6, 40
-     ; 1.0e6, 2.25e4, 42
-     ; 2.25e4, 1.0e3, 65
-     ; 1.0e3, 22.5, 78
-     ; 22.5, 4.0, 44
-     ; 4.0, 0.625, 34
-     ; 0.625, 0.05, 28
-     ; 0.05, 1.0e-5, 30
-    |]
-;;
+(* SHEM-361: 361 groups (362 bounds), exact CEA/EPM table (NJOY ign=26). *)
+let shem_361_bounds_ev () : float array = Group_grids.shem_361_bounds_ev ()
 
 (* - internal helpers section - *)
 
@@ -478,71 +424,315 @@ let build_thermal_transfer
     in
     let a0 = Float.max 1.0e-6 mat.inelastic.principal_a0 in
     let inv_a0_kt = 1.0 /. (a0 *. kt_scale) in
-    let acc = Array.make n_l 0.0 in
     let kt_phys_u = F.of_float kt_phys in
     let inv_a0_kt_u = F.of_float inv_a0_kt in
     let prep_mt4 = Mf7_thermal.prepare_mt4_temp mat.inelastic ~temp_k in
-    for is = 0 to nt - 1 do
-      let src = thermal_groups.(is) in
-      let phi_s = phi.(src) in
-      if phi_s > 0.0
-      then (
-        let s_base = is * nq in
-        for id = 0 to nt - 1 do
-          let d_base = id * nq in
-          Array.fill acc 0 n_l 0.0;
-          for q1 = 0 to nq - 1 do
-            let e_in = nodes_e.(s_base + q1) in
-            let w1_m1_pref = nodes_w.(s_base + q1) *. nodes_m.(s_base + q1) *. pref in
-            let sq_in = nodes_sqrt_e.(s_base + q1) in
-            let inv_sq_in = 1.0 /. sq_in in
-            let two_sq_in = 2.0 *. sq_in in
-            let e_in_u = F.of_float e_in in
-            for q2 = 0 to nq - 1 do
-              let e_out = nodes_e.(d_base + q2) in
-              let sq_out = nodes_sqrt_e.(d_base + q2) in
-              let sqrt_ratio = sq_out *. inv_sq_in in
-              let beta_phys_u = F.div (F.sub e_in_u (F.of_float e_out)) kt_phys_u in
-              let #(b_lo, b_hi, b_tb, exp_hb) =
-                Mf7_thermal.find_beta_bracket_u prep_mt4 ~beta:beta_phys_u
-              in
-              let common_u =
-                F.of_float (w1_m1_pref *. nodes_w.(d_base + q2) *. sqrt_ratio)
-              in
-              let e_sum_u = F.add e_in_u (F.of_float e_out) in
-              let two_sqrt_ee_u = F.of_float (two_sq_in *. sq_out) in
-              for im = 0 to nm - 1 do
-                let mu_u = F.of_float (Iarray.get mx im) in
-                let wm_u = F.of_float (Iarray.get mw im) in
-                let alpha_u =
-                  F.max
-                    #0.0
-                    (F.mul (F.sub e_sum_u (F.mul mu_u two_sqrt_ee_u)) inv_a0_kt_u)
+    let run_src_range is_lo is_hi =
+      let acc = Array.make n_l 0.0 in
+      let mutable out = [] in
+      for is = is_lo to is_hi do
+        let src = thermal_groups.(is) in
+        let phi_s = phi.(src) in
+        if phi_s > 0.0
+        then (
+          let s_base = is * nq in
+          let col_vals = Array.make (n_l * nt) 0.0 in
+          for id = 0 to nt - 1 do
+            let d_base = id * nq in
+            Array.fill acc 0 n_l 0.0;
+            for q1 = 0 to nq - 1 do
+              let e_in = nodes_e.(s_base + q1) in
+              let w1_m1_pref = nodes_w.(s_base + q1) *. nodes_m.(s_base + q1) *. pref in
+              let sq_in = nodes_sqrt_e.(s_base + q1) in
+              let inv_sq_in = 1.0 /. sq_in in
+              let two_sq_in = 2.0 *. sq_in in
+              let e_in_u = F.of_float e_in in
+              for q2 = 0 to nq - 1 do
+                let e_out = nodes_e.(d_base + q2) in
+                let sq_out = nodes_sqrt_e.(d_base + q2) in
+                let sqrt_ratio = sq_out *. inv_sq_in in
+                let beta_phys_u = F.div (F.sub e_in_u (F.of_float e_out)) kt_phys_u in
+                let #(b_lo, b_hi, b_tb, exp_hb) =
+                  Mf7_thermal.find_beta_bracket_u prep_mt4 ~beta:beta_phys_u
                 in
-                let s_val_u =
-                  Mf7_thermal.eval_prepared_alpha_u
-                    prep_mt4
-                    ~lo:b_lo
-                    ~hi:b_hi
-                    ~tb:b_tb
-                    ~exp_hb
-                    ~alpha:alpha_u
-                    ~beta:beta_phys_u
+                let common_u =
+                  F.of_float (w1_m1_pref *. nodes_w.(d_base + q2) *. sqrt_ratio)
                 in
-                let kern = F.to_float (F.mul (F.mul common_u wm_u) s_val_u) in
-                let pl_off = im * n_l in
-                for l = 0 to n_l - 1 do
-                  acc.(l) <- acc.(l) +. (kern *. pl_table.(pl_off + l))
+                let e_sum_u = F.add e_in_u (F.of_float e_out) in
+                let two_sqrt_ee_u = F.of_float (two_sq_in *. sq_out) in
+                for im = 0 to nm - 1 do
+                  let mu_u = F.of_float (Iarray.get mx im) in
+                  let wm_u = F.of_float (Iarray.get mw im) in
+                  let alpha_u =
+                    F.max
+                      #0.0
+                      (F.mul (F.sub e_sum_u (F.mul mu_u two_sqrt_ee_u)) inv_a0_kt_u)
+                  in
+                  let s_val_u =
+                    Mf7_thermal.eval_prepared_alpha_u
+                      prep_mt4
+                      ~lo:b_lo
+                      ~hi:b_hi
+                      ~tb:b_tb
+                      ~exp_hb
+                      ~alpha:alpha_u
+                      ~beta:beta_phys_u
+                  in
+                  let kern = F.to_float (F.mul (F.mul common_u wm_u) s_val_u) in
+                  let pl_off = im * n_l in
+                  for l = 0 to n_l - 1 do
+                    acc.(l) <- acc.(l) +. (kern *. pl_table.(pl_off + l))
+                  done
                 done
               done
+            done;
+            for l = 0 to n_l - 1 do
+              col_vals.((l * nt) + id) <- acc.(l) /. phi_s
             done
           done;
-          let cell = (id * nt) + is in
+          out <- (is, col_vals) :: out)
+      done;
+      out
+    in
+    let n_dom = Par_endf.default_domains () in
+    if nt >= 32 && n_dom > 1
+    then (
+      (* Freeze immutable quadrature and MT=4 tables into iarrays for portable workers. *)
+      let tg_i = Iarray.of_array thermal_groups in
+      let phi_i = Iarray.of_array phi in
+      let ne_i = Iarray.of_array nodes_e in
+      let nw_i = Iarray.of_array nodes_w in
+      let nm_i = Iarray.of_array nodes_m in
+      let nse_i = Iarray.of_array nodes_sqrt_e in
+      let plt_i = Iarray.of_array pl_table in
+      let lasym = (mat.inelastic.lat * 0) + mat.inelastic.lasym in
+      let nb = Array.length mat.inelastic.beta_tables in
+      let b_vals_i =
+        Iarray.of_array
+          (Array.map
+             (fun (bt : Mf7_thermal.beta_table) -> bt.beta)
+             mat.inelastic.beta_tables)
+      in
+      let b_lo_t = if nb > 0 then Iarray.get b_vals_i 0 else 0.0 in
+      let b_hi_t = if nb > 0 then Iarray.get b_vals_i (nb - 1) else -1.0 in
+      let a_grid_i =
+        if nb > 0 then Iarray.of_array mat.inelastic.beta_tables.(0).alphas else [::]
+      in
+      let na0 = Iarray.length a_grid_i in
+      let a_lo_t = if na0 > 0 then Iarray.get a_grid_i 0 else 0.0 in
+      let a_hi_t = if na0 > 0 then Iarray.get a_grid_i (na0 - 1) else -1.0 in
+      let tbl_frozen =
+        Iarray.of_array
+          (Array.map
+             (fun (bt : Mf7_thermal.beta_table) ->
+               let alphas = Iarray.of_array bt.alphas in
+               let temps = Iarray.of_array bt.temps_k in
+               let vals = Iarray.of_array (Array.map Iarray.of_array bt.values) in
+               alphas, temps, vals)
+             mat.inelastic.beta_tables)
+      in
+      let b_it0_i, b_it1_i, b_tt_i =
+        let i0 = Array.make nb 0 in
+        let i1 = Array.make nb 0 in
+        let tt = Array.make nb 0.0 in
+        for ib = 0 to nb - 1 do
+          let ts = mat.inelastic.beta_tables.(ib).temps_k in
+          let m = Array.length ts in
+          if m <= 1 || temp_k <= ts.(0)
+          then (
+            i0.(ib) <- 0;
+            i1.(ib) <- 0;
+            tt.(ib) <- 0.0)
+          else if temp_k >= ts.(m - 1)
+          then (
+            i0.(ib) <- m - 1;
+            i1.(ib) <- m - 1;
+            tt.(ib) <- 0.0)
+          else (
+            let mutable lo = 0 in
+            let mutable hi = m - 1 in
+            while hi - lo > 1 do
+              let mid = (lo + hi) lsr 1 in
+              if ts.(mid) <= temp_k then lo <- mid else hi <- mid
+            done;
+            let t0 = ts.(lo) in
+            let t1 = ts.(hi) in
+            i0.(ib) <- lo;
+            i1.(ib) <- hi;
+            tt.(ib) <- (if t1 > t0 then (temp_k -. t0) /. (t1 -. t0) else 0.0))
+        done;
+        Iarray.of_array i0, Iarray.of_array i1, Iarray.of_array tt
+      in
+      let eval_portable_s ~alpha ~beta =
+        let af = alpha in
+        let bf = beta in
+        if af <= 0.0 || (not (Float.is_finite af)) || not (Float.is_finite bf)
+        then 0.0
+        else (
+          let beta_q = if lasym = 0 then abs_float bf else bf in
+          if nb = 0 || beta_q < b_lo_t || beta_q > b_hi_t || af < a_lo_t || af > a_hi_t
+          then Mf7_thermal.free_gas_s_alpha_beta ~alpha:af ~beta:bf
+          else (
+            let eval_bt ib =
+              let alphas, _, vals = Iarray.get tbl_frozen ib in
+              let na = Iarray.length alphas in
+              let interp_row row_i =
+                let row = Iarray.get vals row_i in
+                if na = 0
+                then 0.0
+                else if na = 1 || af <= Iarray.get alphas 0
+                then Iarray.get row 0
+                else if af >= Iarray.get alphas (na - 1)
+                then Iarray.get row (na - 1)
+                else (
+                  let mutable lo = 0 in
+                  let mutable hi = na - 1 in
+                  while hi - lo > 1 do
+                    let mid = (lo + hi) lsr 1 in
+                    if Iarray.get alphas mid <= af then lo <- mid else hi <- mid
+                  done;
+                  let x0 = Iarray.get alphas lo in
+                  let x1 = Iarray.get alphas hi in
+                  let t = if x1 > x0 then (af -. x0) /. (x1 -. x0) else 0.0 in
+                  let y0 = Iarray.get row lo in
+                  let y1 = Iarray.get row hi in
+                  if y0 > 0.0 && y1 > 0.0
+                  then exp (log y0 +. (t *. (log y1 -. log y0)))
+                  else y0 +. (t *. (y1 -. y0)))
+              in
+              let t0 = Iarray.get b_it0_i ib in
+              let t1 = Iarray.get b_it1_i ib in
+              let s0 = interp_row t0 in
+              if t0 = t1
+              then s0
+              else (
+                let s1 = interp_row t1 in
+                let wt = Iarray.get b_tt_i ib in
+                if s0 > 0.0 && s1 > 0.0
+                then exp (log s0 +. (wt *. (log s1 -. log s0)))
+                else s0 +. (wt *. (s1 -. s0)))
+            in
+            let s =
+              if nb = 1
+              then eval_bt 0
+              else (
+                let mutable lo = 0 in
+                let mutable hi = nb - 1 in
+                while hi - lo > 1 do
+                  let mid = (lo + hi) lsr 1 in
+                  if Iarray.get b_vals_i mid <= beta_q then lo <- mid else hi <- mid
+                done;
+                let b0 = Iarray.get b_vals_i lo in
+                let b1 = Iarray.get b_vals_i hi in
+                let tb = if b1 > b0 then (beta_q -. b0) /. (b1 -. b0) else 0.0 in
+                let s0 = eval_bt lo in
+                let s1 = eval_bt hi in
+                if s0 > 0.0 && s1 > 0.0
+                then exp (log s0 +. (tb *. (log s1 -. log s0)))
+                else s0 +. (tb *. (s1 -. s0)))
+            in
+            if lasym = 0
+            then
+              s
+              *.
+              if 0.5 *. bf < -700.0
+              then 0.0
+              else if 0.5 *. bf > 700.0
+              then Float.exp 700.0
+              else exp (0.5 *. bf)
+            else s))
+      in
+      let n_chunks = min nt (min 8 n_dom) in
+      let chunk_sz = (nt + n_chunks - 1) / n_chunks in
+      let chunk_ids = Iarray.init n_chunks (fun c -> c) in
+      let outcomes =
+        Par_endf.map
+          ~domains:n_chunks
+          (fun c ->
+            let is_lo = c * chunk_sz in
+            let is_hi = min (nt - 1) (is_lo + chunk_sz - 1) in
+            let acc = Array.make n_l 0.0 in
+            let mutable cols = [] in
+            for is = is_lo to is_hi do
+              let src = Iarray.get tg_i is in
+              let phi_s = Iarray.get phi_i src in
+              if phi_s > 0.0
+              then (
+                let s_base = is * nq in
+                let col_vals = Array.make (n_l * nt) 0.0 in
+                for id = 0 to nt - 1 do
+                  let d_base = id * nq in
+                  Array.fill acc 0 n_l 0.0;
+                  for q1 = 0 to nq - 1 do
+                    let e_in = Iarray.get ne_i (s_base + q1) in
+                    let w1_m1_pref =
+                      Iarray.get nw_i (s_base + q1)
+                      *. Iarray.get nm_i (s_base + q1)
+                      *. pref
+                    in
+                    let sq_in = Iarray.get nse_i (s_base + q1) in
+                    let inv_sq_in = 1.0 /. sq_in in
+                    let two_sq_in = 2.0 *. sq_in in
+                    for q2 = 0 to nq - 1 do
+                      let e_out = Iarray.get ne_i (d_base + q2) in
+                      let sq_out = Iarray.get nse_i (d_base + q2) in
+                      let sqrt_ratio = sq_out *. inv_sq_in in
+                      let beta_phys = (e_in -. e_out) /. kt_phys in
+                      let common =
+                        w1_m1_pref *. Iarray.get nw_i (d_base + q2) *. sqrt_ratio
+                      in
+                      let e_sum = e_in +. e_out in
+                      let two_sqrt_ee = two_sq_in *. sq_out in
+                      for im = 0 to nm - 1 do
+                        let mu = Iarray.get mx im in
+                        let wm = Iarray.get mw im in
+                        let alpha =
+                          Float.max 0.0 ((e_sum -. (mu *. two_sqrt_ee)) *. inv_a0_kt)
+                        in
+                        let s_val = eval_portable_s ~alpha ~beta:beta_phys in
+                        let kern = common *. wm *. s_val in
+                        let pl_off = im * n_l in
+                        for l = 0 to n_l - 1 do
+                          acc.(l) <- acc.(l) +. (kern *. Iarray.get plt_i (pl_off + l))
+                        done
+                      done
+                    done
+                  done;
+                  for l = 0 to n_l - 1 do
+                    col_vals.((l * nt) + id) <- acc.(l) /. phi_s
+                  done
+                done;
+                cols <- (is, col_vals) :: cols)
+            done;
+            cols)
+          chunk_ids
+      in
+      for c = 0 to Array.length outcomes - 1 do
+        match outcomes.(c) with
+        | Error exn -> raise exn
+        | Ok cols ->
+          List.iter
+            (fun (is, col_vals) ->
+              for l = 0 to n_l - 1 do
+                let l_off = l * nt2 in
+                let c_off = l * nt in
+                for id = 0 to nt - 1 do
+                  dense_th.(l_off + (id * nt) + is) <- col_vals.(c_off + id)
+                done
+              done)
+            cols
+      done)
+    else
+      List.iter
+        (fun (is, col_vals) ->
           for l = 0 to n_l - 1 do
-            dense_th.((l * nt2) + cell) <- acc.(l) /. phi_s
-          done
-        done)
-    done;
+            let l_off = l * nt2 in
+            let c_off = l * nt in
+            for id = 0 to nt - 1 do
+              dense_th.(l_off + (id * nt) + is) <- col_vals.(c_off + id)
+            done
+          done)
+        (run_src_range 0 (nt - 1));
     (* Add thermal elastic (MT=2) strictly to the diagonal dst = src *)
     for it = 0 to nt - 1 do
       let grp = thermal_groups.(it) in

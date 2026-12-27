@@ -483,6 +483,7 @@ let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config
       ; nuclides
       ; region_nuclides = [||]
       ; covariances = [||]
+      ; thermal_scattering = [||]
       }
     in
     (* Validation is performed once inside Writer.write_bundle. *)

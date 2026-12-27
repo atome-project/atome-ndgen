@@ -526,5 +526,6 @@ let attach_covariances ~(base : Types.bundle) ~(cov_source : Types.bundle)
                meta = { base.meta with library_id = lib_id; openmc_version }
              ; pin_form_factors
              ; covariances = covs
+             ; thermal_scattering = cov_source.thermal_scattering
              })))
 ;;

@@ -908,6 +908,7 @@ let finalize_collapsed_bundle
     ; nuclides
     ; region_nuclides
     ; covariances = [||]
+    ; thermal_scattering = b.thermal_scattering
     }
   in
   if validate

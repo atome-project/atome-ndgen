@@ -74,6 +74,32 @@ let get_string_list json key =
        List.filter_map
          (function
            | `String s -> Some s
+           | `Assoc obj ->
+             (match List.assoc_opt "path" obj with
+              | Some (`String s) -> Some s
+              | _ -> None)
+           | _ -> None)
+         xs
+     | _ -> [])
+  | _ -> []
+;;
+
+let get_tsl_entries json key =
+  match json with
+  | `Assoc kv ->
+    (match List.assoc_opt key kv with
+     | Some (`List xs) ->
+       List.filter_map
+         (function
+           | `Assoc obj ->
+             (match
+                ( List.assoc_opt "name" obj
+                , List.assoc_opt "bound_zai" obj
+                , List.assoc_opt "path" obj )
+              with
+              | Some (`String name), Some (`Int bound_zai), Some (`String path) ->
+                Some (name, bound_zai, path)
+              | _ -> None)
            | _ -> None)
          xs
      | _ -> [])

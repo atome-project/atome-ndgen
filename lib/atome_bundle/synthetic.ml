@@ -274,6 +274,7 @@ let make_two_group_analytic () : bundle =
   ; nuclides = [| u235; na23 |]
   ; region_nuclides = [||]
   ; covariances = [||]
+  ; thermal_scattering = [||]
   }
 ;;
 
@@ -451,6 +452,7 @@ let make_ecco33_smoke () : bundle =
       |]
   ; region_nuclides = [||]
   ; covariances = [||]
+  ; thermal_scattering = [||]
   }
 ;;
 

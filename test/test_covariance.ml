@@ -765,6 +765,7 @@ let test_attach_covariances () =
       meta = { base_raw.meta with openmc_version = "OpenMC version 0.15.3" }
     ; covariances = [| cov |]
     ; pin_form_factors = [| reg0, [| 0.9; 1.1 |] |]
+    ; thermal_scattering = [||]
     }
   in
   let tmp_dir = Filename.concat (Filename.get_temp_dir_name ()) "atome_attach_cov_test" in

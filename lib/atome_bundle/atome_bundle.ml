@@ -21,6 +21,7 @@ module Synthetic = Synthetic
 module Escape_xs = Escape_xs
 module Core_spectrum = Core_spectrum
 module Subgroup = Subgroup
+module Tone_shielding = Tone_shielding
 module Collapse = Collapse
 module Sph = Sph
 module External_decks = External_decks

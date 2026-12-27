@@ -286,7 +286,8 @@ let select_active_mixture (nuclides : nuclide_data array) (mixture : (int * floa
 (** Solves the Bondarenko background cross section [sigma0_{k,g}] per nuclide in a
     homogeneous mixture and evaluates self-shielded macroscopic cross sections and
     f-factors. *)
-let solve_bondarenko_mixture_opt
+let solve_bondarenko_mixture_impl
+  ~(sigma_e_cm_inv : float array)
   ~pchip_s0
   ~subgroup_mutual
   ~(energy_bounds_ev : Units.ev Units.qty array)
@@ -355,7 +356,7 @@ let solve_bondarenko_mixture_opt
   let s0_cur = Array.make n_mix grid.s0_top in
   let s0_next = Array.make n_mix grid.s0_top in
   let contrib = Array.make n_mix 0.0 in
-  let use_sg = subgroup_mutual >= 2 && ng >= 100 in
+  let use_sg = subgroup_mutual >= 2 && ng >= 33 in
   let s0_asc_b = if use_sg then Array.map Float.exp grid.ln_s0_asc else [||] in
   let rx_ss_opts =
     [| rx.idx_ss_t; rx.idx_ss_c; rx.idx_ss_f; rx.idx_ss_el; rx.idx_ss_p1 |]
@@ -503,7 +504,12 @@ let solve_bondarenko_mixture_opt
       let mutable max_rel = 0.0 in
       for k = 0 to n_mix - 1 do
         let _, nk = active.(k) in
-        let v = Float.max 1e-3 ((tot_cm_inv -. contrib.(k)) /. nk) in
+        let sig_e_g =
+          if g < Array.length sigma_e_cm_inv
+          then Float.max 0.0 sigma_e_cm_inv.(g)
+          else 0.0
+        in
+        let v = Float.max 1e-3 ((tot_cm_inv -. contrib.(k) +. sig_e_g) /. nk) in
         let rel = Float.abs (v -. s0_cur.(k)) /. Float.max 1e-12 (Float.abs v) in
         if rel > max_rel then max_rel <- rel;
         s0_next.(k) <- v
@@ -707,6 +713,59 @@ let solve_bondarenko_mixture_opt
   ; ss_unconverged_groups = unconverged
   ; ss_worst_rel_change = worst_rel
   }
+;;
+
+let solve_bondarenko_mixture_het
+  ~(sigma_e_cm_inv : float array)
+  ~pchip_s0
+  ~subgroup_mutual
+  ~energy_bounds_ev
+  ~i_del
+  ~grid
+  ~rx
+  ~ng
+  ~temp_k
+  ~all_nuclides
+  ~active
+  =
+  solve_bondarenko_mixture_impl
+    ~sigma_e_cm_inv
+    ~pchip_s0
+    ~subgroup_mutual
+    ~energy_bounds_ev
+    ~i_del
+    ~grid
+    ~rx
+    ~ng
+    ~temp_k
+    ~all_nuclides
+    ~active
+;;
+
+let solve_bondarenko_mixture_opt
+  ~pchip_s0
+  ~subgroup_mutual
+  ~energy_bounds_ev
+  ~i_del
+  ~grid
+  ~rx
+  ~ng
+  ~temp_k
+  ~all_nuclides
+  ~active
+  =
+  solve_bondarenko_mixture_impl
+    ~sigma_e_cm_inv:[||]
+    ~pchip_s0
+    ~subgroup_mutual
+    ~energy_bounds_ev
+    ~i_del
+    ~grid
+    ~rx
+    ~ng
+    ~temp_k
+    ~all_nuclides
+    ~active
 ;;
 
 let solve_bondarenko_mixture

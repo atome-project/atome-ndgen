@@ -6,30 +6,58 @@ module F = Stdlib_upstream_compatible.Float_u
 
 (* - CSR helpers section - *)
 
-let csr_of_dense_slice ~keep_diag ~g ~off (dense : float array) : Gendf.csr_scatter =
+let csr_of_row_entries ~keep_diag ~g ~off (row_entries : (int * float) list array)
+  : Gendf.csr_scatter
+  =
   let indptr = Array.make (g + 1) 0 in
   let mutable nnz = 0 in
   for dst = 0 to g - 1 do
-    let row_off = off + (dst * g) in
-    for src = 0 to g - 1 do
-      if (keep_diag && dst = src) || abs_float dense.(row_off + src) > 0.0
-      then nnz <- nnz + 1
-    done
+    let row = row_entries.(off + dst) in
+    let cnt, has_diag =
+      List.fold_left
+        (fun (acc, hd) (src, v) ->
+          let hd = hd || src = dst in
+          let acc =
+            if (keep_diag && src = dst) || abs_float v > 0.0 then acc + 1 else acc
+          in
+          acc, hd)
+        (0, false)
+        row
+    in
+    nnz <- (nnz + cnt + if keep_diag && not has_diag then 1 else 0)
   done;
   let idx_arr = Array.make nnz 0 in
   let val_arr = Array.make nnz 0.0 in
   let mutable pos = 0 in
   for dst = 0 to g - 1 do
     indptr.(dst) <- pos;
-    let row_off = off + (dst * g) in
-    for src = 0 to g - 1 do
-      let v = dense.(row_off + src) in
-      if (keep_diag && dst = src) || abs_float v > 0.0
-      then (
-        idx_arr.(pos) <- src;
-        val_arr.(pos) <- v;
-        pos <- pos + 1)
-    done
+    let asc = List.rev row_entries.(off + dst) in
+    let wrote_diag, next_pos =
+      List.fold_left
+        (fun (wd, p) (src, v) ->
+          let wd, p =
+            if keep_diag && (not wd) && src > dst
+            then (
+              idx_arr.(p) <- dst;
+              val_arr.(p) <- 0.0;
+              true, p + 1)
+            else wd, p
+          in
+          if (keep_diag && src = dst) || abs_float v > 0.0
+          then (
+            idx_arr.(p) <- src;
+            val_arr.(p) <- v;
+            wd || src = dst, p + 1)
+          else wd, p)
+        (false, pos)
+        asc
+    in
+    pos <- next_pos;
+    if keep_diag && not wrote_diag
+    then (
+      idx_arr.(pos) <- dst;
+      val_arr.(pos) <- 0.0;
+      pos <- pos + 1)
   done;
   indptr.(g) <- pos;
   { Gendf.n_rows = g; n_cols = g; indptr; indices = idx_arr; values = val_arr }
@@ -136,8 +164,7 @@ let transfer_csr_with_s1
   =
   let g = Array.length bounds_ev - 1 in
   let n_l = max 0 max_l + 1 in
-  let g2 = g * g in
-  let dense = Array.make (n_l * g2) 0.0 in
+  let row_entries : (int * float) list array = Array.make (n_l * g) [] in
   let s1_el_inf = Array.make g 0.0 in
   let s1_nonel_inf = Array.make g 0.0 in
   let a = Float.max 1.0 awr in
@@ -843,32 +870,35 @@ let transfer_csr_with_s1
           done;
           s1_el_inf.(src) <- s1_el_num /. denom_wf;
           s1_nonel_inf.(src) <- (s1_tot_num -. s1_el_num) /. denom_wf);
+        let inv_denom = 1.0 /. denom_wf in
         for l = 0 to n_l - 1 do
           let nd_off = l * g in
-          let d_off = l * g2 in
-          for dst = 0 to g - 1 do
-            dense.(d_off + (dst * g) + src) <- num_dense.(nd_off + dst) /. denom_wf
-          done
+          let r_off = l * g in
+          if not allow_upscatter
+          then (
+            let mutable diag_extra = 0.0 in
+            for dst = 0 to src - 1 do
+              diag_extra <- diag_extra +. num_dense.(nd_off + dst)
+            done;
+            let v_diag = (num_dense.(nd_off + src) +. diag_extra) *. inv_denom in
+            if abs_float v_diag > 0.0
+            then row_entries.(r_off + src) <- (src, v_diag) :: row_entries.(r_off + src);
+            for dst = src + 1 to g - 1 do
+              let v = num_dense.(nd_off + dst) *. inv_denom in
+              if abs_float v > 0.0
+              then row_entries.(r_off + dst) <- (src, v) :: row_entries.(r_off + dst)
+            done)
+          else
+            for dst = 0 to g - 1 do
+              let v = num_dense.(nd_off + dst) *. inv_denom in
+              if abs_float v > 0.0
+              then row_entries.(r_off + dst) <- (src, v) :: row_entries.(r_off + dst)
+            done
         done))
   done;
-  if not allow_upscatter
-  then
-    for l = 0 to n_l - 1 do
-      let d_off = l * g2 in
-      for src = 0 to g - 1 do
-        for dst = 0 to src - 1 do
-          let up_idx = d_off + (dst * g) + src in
-          let v = dense.(up_idx) in
-          if v <> 0.0
-          then (
-            let diag_idx = d_off + (src * g) + src in
-            dense.(diag_idx) <- dense.(diag_idx) +. v;
-            dense.(up_idx) <- 0.0)
-        done
-      done
-    done;
   let csr =
-    Array.init n_l (fun l -> csr_of_dense_slice ~keep_diag:(l = 0) ~g ~off:(l * g2) dense)
+    Array.init n_l (fun l ->
+      csr_of_row_entries ~keep_diag:(l = 0) ~g ~off:(l * g) row_entries)
   in
   csr, s1_el_inf, s1_nonel_inf
 ;;

@@ -653,6 +653,7 @@ let run () =
       | "ecco33" | "ecco-33" -> Some B.Ecco33
       | "ecco1968" | "ecco-1968" -> Some B.Ecco1968
       | "xmas172" | "xmas-172" -> Some B.Xmas172
+      | "shem281" | "shem-281" -> Some B.Shem281
       | "shem361" | "shem-361" -> Some B.Shem361
       | _ -> None
     in
@@ -678,7 +679,7 @@ let run () =
      | _ ->
        Printf.eprintf
          "usage: atome-ndgen emit-multilib-config <jeff33|jeff40|endfb81|jendl5> \
-          <ecco33|ecco1968|xmas172|shem361> <out.json>\n";
+          <ecco33|ecco1968|xmas172|shem281|shem361> <out.json>\n";
        exit 2)
   | [ _; "emit-synthetic-2g"; out_dir ] ->
     emit_and_report ~log out_dir "synthetic-2g" (Synthetic.make_two_group_analytic ())
@@ -981,16 +982,16 @@ let run () =
        emit-synthetic-spx-v15 <dir> | build-from-endf <cfg.json> <dir> | build-ce \
        <cfg.json> <dir> | build-native-mg <cfg.json> <dir> | inventory-info | \
        emit-multilib-config <jeff33|jeff40|endfb81|jendl5> \
-       <ecco33|ecco1968|xmas172|shem361> <out.json> | collapse-bundle <in_dir> <out_dir> \
-       [--no-channel-streaming] [--channel-colorset] [--pchip-s0] [--linear-s0] \
-       [--rr-preserve] [--subgroup-mutual <0|2|3>] [--void-mox] [--fuel-temp <K>] \
-       [--branches] [--core-map <json>] | attach-covariances <base_dir> <cov_dir> \
-       <out_dir> | atg-analyze-bundle <bundle_dir> [out_csv] | sph-from-openmc <ref.h5> \
-       <tid> <hom.h5> <regs> <vols> <G> <out.json> | sph-vw-from-openmc <ref.h5> <tid> \
-       <hom.h5> <regs> <G> <out.json> | pin-recon-from-openmc <sp.h5> <tid> <reg> \
-       <n_pins> <out.json> | emit-njoy-deck <za> <mat> <file> | emit-njoy-ecco1968-deck \
-       <za> <mat> <file> | emit-njoy-errorr-deck <za> <mat> <file> [33,31,35] | \
-       inspect-errorr <tape> | emit-openmc-supercell <dir> | emit-openmc-tier1-decks \
-       <dir>>\n";
+       <ecco33|ecco1968|xmas172|shem281|shem361> <out.json> | collapse-bundle <in_dir> \
+       <out_dir> [--no-channel-streaming] [--channel-colorset] [--pchip-s0] \
+       [--linear-s0] [--rr-preserve] [--subgroup-mutual <0|2|3>] [--void-mox] \
+       [--fuel-temp <K>] [--branches] [--core-map <json>] | attach-covariances \
+       <base_dir> <cov_dir> <out_dir> | atg-analyze-bundle <bundle_dir> [out_csv] | \
+       sph-from-openmc <ref.h5> <tid> <hom.h5> <regs> <vols> <G> <out.json> | \
+       sph-vw-from-openmc <ref.h5> <tid> <hom.h5> <regs> <G> <out.json> | \
+       pin-recon-from-openmc <sp.h5> <tid> <reg> <n_pins> <out.json> | emit-njoy-deck \
+       <za> <mat> <file> | emit-njoy-ecco1968-deck <za> <mat> <file> | \
+       emit-njoy-errorr-deck <za> <mat> <file> [33,31,35] | inspect-errorr <tape> | \
+       emit-openmc-supercell <dir> | emit-openmc-tier1-decks <dir>>\n";
     exit 2
 ;;
