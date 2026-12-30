@@ -15,6 +15,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=scripts/lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+ATOME_LOG_TAG="colab-jeff33"
+atome_enable_err_trap
 atome_resolve_repos "${ROOT_DIR}"
 SERVICE_A_DIR="${ATOME_NDGEN_DIR}"
 SERVICE_B_DIR="${ATOME_BENCH_DIR}"

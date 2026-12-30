@@ -4,9 +4,9 @@
 
 (* - functions section - *)
 
-(** Parses [--log-level] and [--log-format] options from [args] (falling back to
-    [ATOME_LOG] when provided via [env], defaulting to [Info] + [Text]), returning
-    [(level, format, remaining_positional_args)]. *)
+(** Parses [--quiet] / [-q], [--log-level], and [--log-format] options from [args]
+    (falling back to [ATOME_LOG] when provided via [env], defaulting to [Info] + [Text]),
+    returning [(level, format, remaining_positional_args)]. *)
 val parse_log_options
   :  ?env:string option
   -> string list

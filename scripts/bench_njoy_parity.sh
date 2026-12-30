@@ -15,6 +15,12 @@
 #       * >  1.25x hard fail
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+ATOME_LOG_TAG="njoy-parity"
+atome_enable_err_trap
+
 usage() {
   cat <<'EOF'
 Usage: scripts/bench_njoy_parity.sh --njoy <njoy_bin> --atome <atome_ndgen_bin> \

@@ -80,6 +80,57 @@ let test_tags_and_formats () =
      && String.ends_with ~suffix:")\n" sexp_out)
 ;;
 
+(** Verifies [Json] format parsing, JSON escaping of quotes, backslashes, and control
+    characters, and timestamp omission/inclusion. *)
+let test_json_format_and_escaping () =
+  Alcotest.(check bool)
+    "format_of_string accepts json (case-insensitive)"
+    true
+    (Atome_log.format_of_string "json" = Some Atome_log.Json
+     && Atome_log.format_of_string " JSON " = Some Atome_log.Json);
+  let jbuf, jsink = Atome_log.Sink.create_text_buffer ~format:Json () in
+  let jlog =
+    Atome_log.create ~min_level:Info ~sink:jsink ()
+    |> fun l -> Atome_log.with_tags l [ "stage", "cli" ]
+  in
+  let tricky = "a\"b\\c\nd\re\tf\bg\012h\001i" in
+  [%log.t.warn jlog "escape \"test\" \\ line\n" ~detail:(tricky : string)];
+  let json_out = Atome_log.Sink.text_buffer_contents jbuf in
+  let expected_detail = {|a\"b\\c\nd\re\tf\bg\fh\u0001i|} in
+  Alcotest.(check bool)
+    "json line starts with { and ends with }\\n"
+    true
+    (String.starts_with ~prefix:"{\"level\":\"warn\"," json_out
+     && String.ends_with ~suffix:"}}\n" json_out);
+  Alcotest.(check bool)
+    "json escapes message quotes, backslash, and newline"
+    true
+    (Test_support.contains_substring
+       ~needle:{|"message":"escape \"test\" \\ line\n"|}
+       json_out);
+  Alcotest.(check bool)
+    "json merges logger tags and escaped fields"
+    true
+    (Test_support.contains_substring ~needle:{|"stage":"cli"|} json_out
+     && Test_support.contains_substring
+          ~needle:({|"detail":"|} ^ expected_detail ^ {|"|})
+          json_out);
+  let stamped : Atome_log.Entry.t =
+    { level = `Error
+    ; time = Some "2026-12-30T15:00:00.000Z"
+    ; tags = []
+    ; label = Some "boom"
+    ; fields = [ "k", "v" ]
+    ; raw_data = `String "boom"
+    ; source = Ppx_log_types.Message_source.Manually_constructed "test"
+    }
+  in
+  Alcotest.(check string)
+    "stamped Entry.to_json_line exact output"
+    {|{"time":"2026-12-30T15:00:00.000Z","level":"error","message":"boom","tags":{"k":"v"}}|}
+    (Atome_log.Entry.to_json_line stamped)
+;;
+
 (* Domain diagnostics: collapse and SPH *)
 
 (** Verifies [Collapse.collapse_bundle] logs the structured scatter-matrix rescale summary
@@ -343,6 +394,16 @@ let test_cli_flags_stdout_and_exit_codes () =
    with
    | Ok (Atome_log.Debug, Atome_log.Text, [ "prog"; "version" ]) -> ()
    | _ -> Alcotest.fail "expected CLI flags to override ATOME_LOG");
+  (match
+     Cli.parse_log_options ~env:(Some "debug,sexp") [ "prog"; "--quiet"; "version" ]
+   with
+   | Ok (Atome_log.Error, Atome_log.Sexp, [ "prog"; "version" ]) -> ()
+   | _ -> Alcotest.fail "expected --quiet to set Error level");
+  (match
+     Cli.parse_log_options ~env:None [ "prog"; "-q"; "--log-format"; "json"; "x" ]
+   with
+   | Ok (Atome_log.Error, Atome_log.Json, [ "prog"; "x" ]) -> ()
+   | _ -> Alcotest.fail "expected -q and --log-format json parsed");
   Alcotest.(check bool)
     "invalid log level rejected"
     true
@@ -354,10 +415,18 @@ let test_cli_flags_stdout_and_exit_codes () =
     let rc_dbg, out_dbg, _ =
       run_cli ~exe [ "--log-level"; "debug"; "--log-format"; "sexp"; "version" ]
     in
+    let rc_q, out_q, err_q = run_cli ~exe [ "--quiet"; "version" ] in
     Alcotest.(check int) "version exit 0 (off)" 0 rc_off;
     Alcotest.(check int) "version exit 0 (debug)" 0 rc_dbg;
-    Alcotest.(check string) "version stdout unchanged" out_off out_dbg;
+    Alcotest.(check int) "version exit 0 (quiet)" 0 rc_q;
+    Alcotest.(check string)
+      "version stdout exact"
+      ("atome-ndgen " ^ Atome_endf.version ^ "\n")
+      out_off;
+    Alcotest.(check string) "version stdout unchanged (debug)" out_off out_dbg;
+    Alcotest.(check string) "version stdout unchanged (quiet)" out_off out_q;
     Alcotest.(check string) "version stderr empty when off" "" err_off;
+    Alcotest.(check string) "version stderr empty when quiet" "" err_q;
     let rc_err, out_err, err_sexp =
       run_cli
         ~exe
@@ -375,6 +444,48 @@ let test_cli_flags_stdout_and_exit_codes () =
       true
       (Test_support.contains_substring ~needle:"(level error)" err_sexp
        && Test_support.contains_substring ~needle:"config load failed" err_sexp);
+    let rc_json, out_json, err_json =
+      run_cli
+        ~exe
+        [ "--log-format"
+        ; "json"
+        ; "build-from-endf"
+        ; "/nonexistent_atome_cfg.json"
+        ; "/tmp/x"
+        ]
+    in
+    Alcotest.(check int) "missing config (json) exits 1" 1 rc_json;
+    Alcotest.(check string) "missing config (json) stdout empty" "" out_json;
+    Alcotest.(check bool)
+      "error logged as json on stderr"
+      true
+      (String.starts_with ~prefix:"{\"time\":\"" err_json
+       && Test_support.contains_substring ~needle:{|"level":"error"|} err_json
+       && Test_support.contains_substring
+            ~needle:{|"message":"config load failed"|}
+            err_json
+       && String.ends_with ~suffix:"}}\n" err_json);
+    let rc_io, out_io, err_io =
+      run_cli
+        ~exe
+        [ "--log-format"
+        ; "json"
+        ; "emit-njoy-deck"
+        ; "92238"
+        ; "9237"
+        ; "/nonexistent_atome_dir_xyz/deck.inp"
+        ]
+    in
+    Alcotest.(check int) "unwritable output exits 1 (not 2)" 1 rc_io;
+    Alcotest.(check string) "unwritable output stdout empty" "" out_io;
+    Alcotest.(check bool)
+      "Sys_error caught and logged as json"
+      true
+      (Test_support.contains_substring ~needle:{|"level":"error"|} err_io
+       && Test_support.contains_substring ~needle:{|"message":"file write failed"|} err_io
+       && not (Test_support.contains_substring ~needle:"Fatal error:" err_io));
+    let rc_unk, _, _ = run_cli ~exe [ "--unknown-flag" ] in
+    Alcotest.(check int) "unknown flag exits 2" 2 rc_unk;
     let rc_bad, _, _ = run_cli ~exe [ "--log-level"; "nope"; "version" ] in
     Alcotest.(check int) "invalid --log-level exits 2" 2 rc_bad
 ;;
@@ -385,6 +496,7 @@ let suite =
       `Quick
       test_level_filtering_and_laziness
   ; Alcotest.test_case "tags_and_formats" `Quick test_tags_and_formats
+  ; Alcotest.test_case "json_format_and_escaping" `Quick test_json_format_and_escaping
   ; Alcotest.test_case
       "collapse_and_sph_diagnostics"
       `Quick

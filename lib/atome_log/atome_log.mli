@@ -23,6 +23,7 @@ type level : immediate =
 type format : immediate =
   | Text
   | Sexp
+  | Json
 
 (* - modules section - *)
 
@@ -45,6 +46,9 @@ module Entry : sig
 
   (** Formats [t] as one canonical machine S-expression line (no trailing newline). *)
   val to_sexp_line : t -> string
+
+  (** Formats [t] as one compact JSON object line (no trailing newline). *)
+  val to_json_line : t -> string
 end
 
 module Sink : sig
@@ -106,7 +110,7 @@ val level_to_string : level -> string
     ["error"], and ["off" | "none" | "quiet"]. *)
 val level_of_string : string -> level option
 
-(** Case-insensitive parser accepting ["text"] and ["sexp"]. *)
+(** Case-insensitive parser accepting ["text"], ["sexp"], and ["json"]. *)
 val format_of_string : string -> format option
 
 (** Creates a logger filtering entries below [min_level] and dispatching to [sink]. *)

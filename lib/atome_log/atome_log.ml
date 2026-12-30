@@ -18,6 +18,7 @@ type level =
 type format =
   | Text
   | Sexp
+  | Json
 
 (** Pairs an existential capsule brand ['k] with its blocking mutex and encapsulated
     mutable state so the wrapper crosses portability and contention cleanly. *)
@@ -141,6 +142,24 @@ let extract_label_and_fields (data : Ppx_log_types.Message_data.t)
     label, fields
 ;;
 
+let add_json_string buf s =
+  Buffer.add_char buf '"';
+  let len = String.length s in
+  for i = 0 to len - 1 do
+    match String.get s i with
+    | '"' -> Buffer.add_string buf "\\\""
+    | '\\' -> Buffer.add_string buf "\\\\"
+    | '\b' -> Buffer.add_string buf "\\b"
+    | '\012' -> Buffer.add_string buf "\\f"
+    | '\n' -> Buffer.add_string buf "\\n"
+    | '\r' -> Buffer.add_string buf "\\r"
+    | '\t' -> Buffer.add_string buf "\\t"
+    | c when Char.code c < 0x20 -> Printf.bprintf buf "\\u%04x" (Char.code c)
+    | c -> Buffer.add_char buf c
+  done;
+  Buffer.add_char buf '"'
+;;
+
 let utc_iso8601_now () : string =
   let t = Unix.gettimeofday () in
   let tm = Unix.gmtime t in
@@ -231,6 +250,38 @@ module Entry = struct
     in
     Sexp.to_string_mach (Sexp.List (time_part @ level_part @ tags_part @ msg_part))
   ;;
+
+  let to_json_line (e : t) : string =
+    let buf = Buffer.create 160 in
+    Buffer.add_char buf '{';
+    (match e.time with
+     | None -> ()
+     | Some ts ->
+       Buffer.add_string buf "\"time\":";
+       add_json_string buf ts;
+       Buffer.add_char buf ',');
+    Buffer.add_string buf "\"level\":";
+    add_json_string buf (ppx_level_sexp_atom e.level);
+    Buffer.add_string buf ",\"message\":";
+    add_json_string buf (Option.value e.label ~default:"");
+    Buffer.add_string buf ",\"tags\":{";
+    let all_tags =
+      match e.tags, e.fields with
+      | [], [] -> []
+      | a, [] -> a
+      | [], b -> b
+      | a, b -> a @ b
+    in
+    List.iteri
+      (fun i (k, v) ->
+        if i > 0 then Buffer.add_char buf ',';
+        add_json_string buf k;
+        Buffer.add_char buf ':';
+        add_json_string buf v)
+      all_tags;
+    Buffer.add_string buf "}}";
+    Buffer.contents buf
+  ;;
 end
 
 module Sink = struct
@@ -312,6 +363,7 @@ module Sink = struct
     match format with
     | Text -> Entry.to_text_line entry
     | Sexp -> Entry.to_sexp_line entry
+    | Json -> Entry.to_json_line entry
   ;;
 
   let emit (sink : t) (entry : Entry.t) : unit =
@@ -376,6 +428,7 @@ let format_of_string s =
   match String.lowercase_ascii (String.trim s) with
   | "text" -> Some Text
   | "sexp" -> Some Sexp
+  | "json" -> Some Json
   | _ -> None
 ;;
 
