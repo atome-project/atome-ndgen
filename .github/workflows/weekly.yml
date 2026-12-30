@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MIT
+name: atome-ndgen Weekly Verification
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+jobs:
+  rocq-replay:
+    name: Weekly Rocq 9.3.1 Replay
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/atome-project/rocq:9.3.1
+    env:
+      ATOME_REQUIRE_ROCQ: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          ./scripts/check_rocq_switch.sh
+          make rocq
+          ./scripts/check_rocq_style.sh
+          ./scripts/check_rocq_axioms.sh --strict
+          make check-assumptions
+          ./scripts/check_bridge_map.sh
+
+  oxcaml-regression:
+    name: Weekly OxCaml 5.4.0+ox Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends autoconf g++ libhdf5-dev pkg-config shellcheck
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: ocaml-variants.5.4.0+ox
+          opam-repositories: |
+            ox: git+https://github.com/oxcaml/opam-repository.git
+            default: https://opam.ocaml.org
+          opam-pin: false
+      - uses: actions/cache/restore@v5
+        id: check-oxcaml-cache
+        with:
+          path: _opam
+          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome-ndgen.opam', 'dune-project', '.ocamlformat') }}
+          lookup-only: true
+      - if: steps.check-oxcaml-cache.outputs.cache-hit == 'true'
+        run: rm -rf _opam
+      - uses: actions/cache@v5
+        id: cache-oxcaml
+        with:
+          path: _opam
+          key: oxcaml-opam-${{ runner.os }}-5.4.0+ox-${{ hashFiles('atome-ndgen.opam', 'dune-project', '.ocamlformat') }}
+      - if: steps.cache-oxcaml.outputs.cache-hit != 'true'
+        run: opam install --yes --jobs="$(nproc)" . --deps-only --with-test --with-dev-setup
+      - run: |
+          ./scripts/check_status_claims.sh
+          opam exec -- dune runtest --profile release
+          opam exec -- dune exec --profile release -- atome-ndgen reconr-check

@@ -4,7 +4,7 @@ ROCQ_SWITCH ?= atome-rocq
 ROCQ_EXEC := opam exec --switch="$(ROCQ_SWITCH)" --
 .PHONY: help build dev-build test fmt fmt-check rocq rocq-clean \
 	check-ocaml-style check-rocq-style check-axioms check-axioms-strict \
-	check-assumptions check-rocq-switch check-bridge-map check-rocq-all check-all
+	check-assumptions check-rocq-switch check-bridge-map check-status-claims check-rocq-all check-all
 
 help:
 	@echo "atome-ndgen targets:"
@@ -22,6 +22,7 @@ help:
 	@echo "  make check-assumptions  Fail-closed 21/21 Print Assumptions audit"
 	@echo "  make check-rocq-switch  Verify 10/10 packages in ROCQ_SWITCH lock"
 	@echo "  make check-bridge-map   Verify 21/21 doc/BRIDGE-MAP.md bijection and paths"
+	@echo "  make check-status-claims Verify README/BRIDGE-MAP/CI version & proof claims"
 	@echo "  make check-rocq-all     Run rocq build + style + strict axioms + assumptions + switch + bridge"
 	@echo "  make check-all          Run fmt-check, shell syntax, style, strict axioms, bridge, build, test, CLI"
 
@@ -41,7 +42,14 @@ fmt-check:
 	$(OPAM_EXEC) dune build @fmt
 
 rocq:
-	$(ROCQ_EXEC) dune build --root rocq
+	@if command -v dune >/dev/null 2>&1 && command -v rocq >/dev/null 2>&1; then \
+		dune build --root rocq; \
+	elif command -v opam >/dev/null 2>&1 && opam switch list --color=never --short 2>/dev/null | grep -qx "$(ROCQ_SWITCH)"; then \
+		$(ROCQ_EXEC) dune build --root rocq; \
+	else \
+		echo "error: neither 'dune'+'rocq' in PATH nor opam switch '$(ROCQ_SWITCH)' found."; \
+		exit 1; \
+	fi
 
 rocq-clean:
 	rm -rf rocq/_build
@@ -59,7 +67,14 @@ check-axioms-strict:
 	./scripts/check_rocq_axioms.sh --strict
 
 check-assumptions:
-	$(ROCQ_EXEC) ./scripts/check_rocq_assumptions.sh
+	@if command -v rocq >/dev/null 2>&1; then \
+		./scripts/check_rocq_assumptions.sh; \
+	else \
+		$(ROCQ_EXEC) ./scripts/check_rocq_assumptions.sh; \
+	fi
+
+check-status-claims:
+	./scripts/check_status_claims.sh
 
 check-rocq-switch:
 	ROCQ_SWITCH="$(ROCQ_SWITCH)" ./scripts/check_rocq_switch.sh
@@ -69,7 +84,7 @@ check-bridge-map:
 
 check-rocq-all: rocq check-rocq-style check-axioms-strict check-assumptions check-rocq-switch check-bridge-map
 
-check-all: fmt-check check-ocaml-style check-rocq-style check-axioms-strict check-bridge-map
+check-all: fmt-check check-ocaml-style check-rocq-style check-axioms-strict check-bridge-map check-status-claims
 	bash -n scripts/*.sh scripts/lib/*.sh
 	@if command -v clang-format >/dev/null 2>&1; then \
 		clang-format --dry-run -Werror lib/atome_bundle/hdf5_stubs.c; \
