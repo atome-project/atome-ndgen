@@ -765,10 +765,7 @@ let[@zero_alloc] broaden_4_xs
 
 (* - functions section - *)
 
-let prepare_point
-  ~(awr : float)
-  ~(delta_t_k : float)
-  (g : Reconr.pointwise_xs)
+let prepare_point ~(awr : float) ~(delta_t_k : float) (g : Reconr.pointwise_xs)
   : prepared_point_xs
   =
   if delta_t_k <= 0.0 || awr <= 0.0 || Array.length g.energies_ev = 0

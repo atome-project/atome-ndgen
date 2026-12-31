@@ -612,9 +612,7 @@ let collapse_temp_block_inner
             else sd_phi_arr.(sd_k) +. (t *. (sd_phi_arr.(sd_k + 1) -. sd_phi_arr.(sd_k)))
           else 0.0
         in
-        let integrate_seg
-          a_e b_e ek0 inv_dek el0 del cp0 dcp fs0 dfs ot0 dot sd_k
-          =
+        let integrate_seg a_e b_e ek0 inv_dek el0 del cp0 dcp fs0 dfs ot0 dot sd_k =
           if b_e > a_e
           then (
             let n_sub =
@@ -685,15 +683,37 @@ let collapse_temp_block_inner
         else if n_xs = 1
         then
           integrate_seg
-            e_lo e_hi xs_es.(0) 0.0 xs_el.(0) 0.0 xs_cp.(0) 0.0 xs_fs.(0) 0.0
-            xs_ot.(0) 0.0 0
+            e_lo
+            e_hi
+            xs_es.(0)
+            0.0
+            xs_el.(0)
+            0.0
+            xs_cp.(0)
+            0.0
+            xs_fs.(0)
+            0.0
+            xs_ot.(0)
+            0.0
+            0
         else (
           if e_lo < xs_es.(0)
           then (
             let b_e = Float.min e_hi xs_es.(0) in
             integrate_seg
-              e_lo b_e xs_es.(0) 0.0 xs_el.(0) 0.0 xs_cp.(0) 0.0 xs_fs.(0) 0.0
-              xs_ot.(0) 0.0 (-1));
+              e_lo
+              b_e
+              xs_es.(0)
+              0.0
+              xs_el.(0)
+              0.0
+              xs_cp.(0)
+              0.0
+              xs_fs.(0)
+              0.0
+              xs_ot.(0)
+              0.0
+              (-1));
           let k_start = max 0 (find_first_gt xs_es n_xs e_lo - 1) in
           let mutable k = k_start in
           while k < n_xs - 1 && xs_es.(k) < e_hi do
@@ -724,8 +744,19 @@ let collapse_temp_block_inner
             let last = n_xs - 1 in
             let a_e = Float.max e_lo xs_es.(last) in
             integrate_seg
-              a_e e_hi xs_es.(last) 0.0 xs_el.(last) 0.0 xs_cp.(last) 0.0
-              xs_fs.(last) 0.0 xs_ot.(last) 0.0 last));
+              a_e
+              e_hi
+              xs_es.(last)
+              0.0
+              xs_el.(last)
+              0.0
+              xs_cp.(last)
+              0.0
+              xs_fs.(last)
+              0.0
+              xs_ot.(last)
+              0.0
+              last));
         let idx = (iz * g) + grp in
         let wf = acc_buf.(0) in
         flx_a.(idx) <- wf;
