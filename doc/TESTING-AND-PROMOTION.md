@@ -27,7 +27,7 @@ The five verification gates for `atome-ndgen` and their live status. Pending ext
 - Enforces `ocamlformat 0.29.0+ox`, SPDX headers, canonical `(* - <name> section - *)` banners, `.mli` module docstrings, zero `Obj.magic`/heap `ref`, strict shell quoting, and synchronized version numbers.
 
 ### Gate 4 — Honest TCB, Preconditions & Caveat Alignment
-- [`TCB-BOUNDARIES.md`](TCB-BOUNDARIES.md) records the trust matrix, explicit non-goals (including no formal deductive proofs in `atome-ndgen`), mandatory caveats, and per-module precondition matrix.
+- [`TCB-BOUNDARIES.md`](TCB-BOUNDARIES.md) records the trust matrix, explicit non-goals, mandatory caveats, and per-module precondition matrix.
 
 ### Gate 5 — Standalone Packaging & CI Gate
 - `.github/workflows/ci.yml` runs `oxcaml` (`ubuntu-latest` + `macos-latest`) into required `ci-gate`.

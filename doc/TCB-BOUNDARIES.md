@@ -2,7 +2,7 @@
 
 Assurance boundaries, residual trust assumptions, explicit non-goals, precondition-enforcement contracts, and **mandatory caveats** for everything verified inside `atome-ndgen`.
 
-**Status:** `atome-ndgen` relies on **`OxCaml 5.4.0+ox`** compile-time type/mode/`[@zero_alloc]` checks, fail-closed runtime validators (`Validate`, `Ce_validate`), **`130/130`** Alcotest/`QCheck` tests (incl. `zero_alloc_unboxed_kernels`, `M30`, and `M35`), C23 `hdf5_stubs.c` ABI/GC discipline, and differential parity against `NJOY2016` and `OpenMC 0.15.3`. `atome-ndgen` intentionally carries **no Rocq / Creusot / Kani formal proofs**; deductive proofs belong to the scientific computation solvers (`atome-core`, `atome-nuclear`, `atome-mc`, `atome-astro`).
+**Status:** `atome-ndgen` relies on **`OxCaml 5.4.0+ox`** compile-time type/mode/`[@zero_alloc]` checks, fail-closed runtime validators (`Validate`, `Ce_validate`), **`131/131`** Alcotest/`QCheck` tests (incl. `zero_alloc_unboxed_kernels`, `M30`, and `M35`), C23 `hdf5_stubs.c` ABI/GC discipline, and differential parity against `NJOY2016` and `OpenMC 0.15.3`.
 
 ---
 
@@ -10,7 +10,7 @@ Assurance boundaries, residual trust assumptions, explicit non-goals, preconditi
 
 | Component | Verification Mechanism | Assured Property | Residual TCB (Unproved) |
 | :--- | :--- | :--- | :--- |
-| OxCaml Libraries (`lib/`, `test/`) | `OxCaml 5.4.0+ox` type/mode/zero-alloc checker + `Validate` / `Ce_validate` + **`130/130`** Alcotest/`QCheck` tests | Physical unit & `src`/`dst` separation; `@@ portable` domain isolation; closed `Atome_error.*`; structural/finiteness/normalization checks; arbitrary-byte fuzz resistance | Experimental `OxCaml 5.4.0+ox` compiler & runtime; no deductive proof of code; `Endf_record` hot-path `unsafe_*` relies on reviewed bounds & fuzzing |
+| OxCaml Libraries (`lib/`, `test/`) | `OxCaml 5.4.0+ox` type/mode/zero-alloc checker + `Validate` / `Ce_validate` + **`131/131`** Alcotest/`QCheck` tests | Physical unit & `src`/`dst` separation; `@@ portable` domain isolation; closed `Atome_error.*`; structural/finiteness/normalization checks; arbitrary-byte fuzz resistance | Experimental `OxCaml 5.4.0+ox` compiler & runtime; no formal verification of compiler code; `Endf_record` hot-path `unsafe_*` relies on reviewed bounds & fuzzing |
 | C-FFI (`hdf5_stubs.c`) | `static_assert` ABI checks, `-Wall -Wextra -Wpedantic`, stack/heap staging (`ATOME_H5_STACK_ELEMS`) & GC lock discipline, `test_bundle_io.ml` | Safe OCaml↔HDF5 marshaling; deterministic byte-identical `bundle.h5` via `untimed_create_plist` | C compiler; external `libhdf5` library; OS filesystem |
 | Differential Oracle | `scripts/bench_njoy_parity.sh` + `OpenMC 0.15.3` + `atome-mc` `8`-nuclide `ACE` cross-validation | Numeric agreement with `NJOY2016` (`2016.80`), `OpenMC`, and independent `ACE` ingestion | Shared modeling assumptions if both codes share an evaluation defect |
 | Provenance | `digestif` SHA-256 `manifest.json` seals | Byte integrity of inputs and emitted bundles | SHA-256 collision resistance; integrity of downloaded raw ENDF-6 archives |
@@ -20,7 +20,7 @@ Assurance boundaries, residual trust assumptions, explicit non-goals, preconditi
 
 ## 2. Explicit Non-Goals
 
-1. **No formal deductive proofs (Rocq / Creusot / Kani).** `atome-ndgen` migrates legacy Fortran (`NJOY2016`) to experimental `OxCaml 5.4.0+ox` for static type/unit/mode safety and equal or better speed. Deductive verification is reserved for the scientific computation solvers (`atome-core`, `atome-nuclear`, `atome-mc`, `atome-astro`), not this data compiler.
+1. **No formal verification of the compiler.** `atome-ndgen` migrates legacy Fortran (`NJOY2016`) to experimental `OxCaml 5.4.0+ox` for static type/unit/mode safety and equal or better speed, validated via runtime checks, fuzzing, and differential oracle parity.
 2. **No proof of physical ENDF-6 evaluation accuracy.** Matching `NJOY2016` or `OpenMC` does not prove `JEFF-3.3` or `ENDF/B-VIII.1` matches nature.
 3. **No verification of `libhdf5`, `NJOY2016`, or `OpenMC`.** External C/Fortran/C++ tools remain outside assurance scope.
 4. **No proof of statistical optimality of finite `PURR` ladder counts.** Probability-table normalization and ordering are checked at runtime for any finite table; statistical adequacy of `64` ladders is checked empirically against `NJOY2016 PURR` and `OpenMC`.
@@ -35,7 +35,7 @@ Any report, paper, or downstream doc citing `atome-ndgen` results must preserve 
 1. **Oracle parity != physical truth.** Agreement with `NJOY2016` proves algorithmic equivalence to the reference processor, not physical fidelity of the underlying evaluation.
 2. **IEEE-754 `binary64` arithmetic assumptions.** Linearization, `SIGMA1`, and covariance checks assume standard round-to-nearest-even `binary64` floating-point arithmetic without non-standard fused contraction drift.
 3. **`PURR` ladder sampling is stochastic (deterministic seed).** Fixed `SplitMix64` seeds guarantee bit-identical reproducibility across machines, not zero finite-ladder variance.
-4. **`Endf_record` hot-path `unsafe_*` is fuzz- and invariant-checked, not deductively proved.** Every `unsafe_*` site carries a `SAFETY:` justification and is exercised by `QCheck` arbitrary-byte fuzzing.
+4. **`Endf_record` hot-path `unsafe_*` is bounds-reviewed and fuzz-checked.** Every `unsafe_*` site carries a `SAFETY:` justification and is exercised by `QCheck` arbitrary-byte fuzzing.
 5. **Thermal scattering parity pending.** Offline `MF=7`/`THERMR` (`H2O`, `D2O`, graphite, `BeO`, `XMAS-172`/`SHEM-361`, `Schema 3.0.0` upscatter) and `HEATR`/`GAMINR` modules are implemented (`M30`), but external `JEFF-3.3`/`NJOY2016` parity runs remain pending before production thermal LWR qualification.
 6. **Downstream `atome-mc` independence.** Schema `3.x-CE` is qualified against an independent `ACE` ingestion path on `8` nuclides (`MC-2`) before replacing `ACE` in production runs.
 

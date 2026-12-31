@@ -6,7 +6,7 @@ Visual walkthrough of the assurance architecture, the dual-output `NJOY2016`-rep
 
 ## 1. Assurance Architecture
 
-`atome-ndgen` uses `OxCaml 5.4.0+ox` for compile-time safety and performance replacing legacy Fortran (`NJOY2016`), backed by runtime validators, property/fuzz tests, C23 ABI/GC discipline, and differential parity against `NJOY2016` and `OpenMC 0.15.3`. Formal deductive proofs (Rocq/Creusot/Kani) are intentionally scoped to the scientific computation solvers (`atome-core`, `atome-nuclear`, `atome-mc`, `atome-astro`), not `atome-ndgen`.
+`atome-ndgen` uses `OxCaml 5.4.0+ox` for compile-time safety and performance replacing legacy Fortran (`NJOY2016`), backed by runtime validators, property/fuzz tests, C23 ABI/GC discipline, and differential parity against `NJOY2016` and `OpenMC 0.15.3`.
 
 <div align="center">
 
@@ -15,7 +15,7 @@ flowchart TD
     OX["OxCaml 5.4.0+ox Compile-Time Safety (lib/, bin/)"]
     OXM["Phantom units, src/dst group indices, @@ portable, zero_alloc, closed errors"]
     RT["Runtime Validation & Testing (test/)"]
-    RTM["Validate / Ce_validate, 130/130 Alcotest + QCheck fuzz/zero-alloc tests"]
+    RTM["Validate / Ce_validate, 131/131 Alcotest + QCheck fuzz/zero-alloc tests"]
     FFI["C23 hdf5_stubs.c + Differential Oracles"]
     FFIM["ABI asserts, GC discipline, untimed SHA-256, NJOY2016 parity, OpenMC / ACE checks"]
     TCB["Residual TCB: OxCaml/C compilers, libhdf5, raw ENDF-6 evaluations"]

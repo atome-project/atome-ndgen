@@ -47,4 +47,4 @@ Public ENDF-6 tapes ──▶ atome-ndgen (OxCaml + JSON region_mixtures)
 
 - **Input:** Evaluated public nuclear data files (`JEFF-3.3`, `ENDF/B-VIII.1`, `JENDL-5`) and a JSON `region_mixtures` build config.
 - **Output:** Versioned, SHA-256-checked HDF5 `NuclearDataBundle` archives (`bundle.h5` + `manifest.json`) — multigroup (`Schema 2.0.0`/`2.1.0`/`3.0.0`) for `atome-nuclear`, and continuous-energy (`Schema 3.0.0-ce`, offline active; external `8`-nuclide `ACE` cross-validation pending) for `atome-mc`.
-- **Compiler & Scope:** Built on `OxCaml 5.4.0+ox` for static dimensional/mode/zero-alloc safety and native performance replacing Fortran `NJOY2016`. Formal deductive proofs (Rocq/Creusot/Kani) are intentionally scoped to the scientific computation solvers (`atome-core`, `atome-nuclear`, `atome-mc`, `atome-astro`), not `atome-ndgen`.
+- **Compiler & Scope:** Built on `OxCaml 5.4.0+ox` for static dimensional/mode/zero-alloc safety and native performance replacing Fortran `NJOY2016`, verified by runtime validators, `131/131` Alcotest/`QCheck` tests, and `NJOY2016`/`OpenMC` differential parity.

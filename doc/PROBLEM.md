@@ -20,7 +20,7 @@ Defines the exact type-level, runtime, and differential verification scope for *
 
 ## 2. Out of Scope (Empirical or External TCB)
 
-- **No formal deductive proofs (Rocq / Creusot / Kani):** `atome-ndgen` migrates legacy Fortran (`NJOY2016`) to experimental `OxCaml 5.4.0+ox` for compile-time memory/type/mode safety and equal or better runtime speed. Formal deductive proofs are intentionally reserved for the scientific computation solvers (`atome-core`, `atome-nuclear`, `atome-mc`, `atome-astro`).
+- **Software-engineering scope (no formal verification):** `atome-ndgen` migrates legacy Fortran (`NJOY2016`) to experimental `OxCaml 5.4.0+ox` for compile-time memory/type/mode safety and equal or better runtime speed, backed by runtime validation and differential oracle parity rather than formal proofs.
 - **Physical accuracy of raw nuclear evaluations:** Measurement or evaluation errors inside `JEFF-3.3`, `ENDF/B-VIII.1`, `JEFF-4.0`, or `JENDL-5` are outside verification scope.
 - **Finite-ladder variance of `PURR`:** Statistical adequacy of `64` ladders is verified empirically against `NJOY2016 PURR`, `OpenMC`, and integral benchmarks.
 - **Compiler, runtime & external libraries:** `OxCaml 5.4.0+ox` compiler/runtime, C compiler, `libhdf5`, OS filesystem, and hardware remain in the TCB.
