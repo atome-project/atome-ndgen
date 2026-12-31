@@ -19,7 +19,7 @@ Details and numeric pass/fail gates: [doc/ROADMAP.md](doc/ROADMAP.md) · [doc/RO
 
 ---
 
-## [Unreleased] — Native `NJOY2016` MVP Offline Stack (`ND-1a`–`ND-4`)
+## [0.2.0] - 2026-12-31 — Native `NJOY2016` MVP Offline Stack (`ND-1a`–`ND-4`)
 
 ### Added & Hardened
 - **Track 0 (`ND-1a`):** `Endf_tab` (`TAB1`/`TAB2`, `INT=1..5`), `Mf3_xs` union-grid merger, `Mf2_resonance` (`SLBW`/`MLBW` with `NAPS=0` `AP` preservation and `atan2` `phi_2`), `Reconr` adaptive linearizer with exact `<= 1e-12` channel closure, and `reconr-check` CLI self-test.
@@ -37,7 +37,12 @@ Details and numeric pass/fail gates: [doc/ROADMAP.md](doc/ROADMAP.md) · [doc/RO
   - OpenMC 0.15.3 Level 2b (CE XS + `PURR` URR `LSSF=1`): `Jezebel` **`+0.5 ± 52.6 pcm`** (`0.01σ`), `spx_pin` **`+43.0 ± 60.0 pcm`** (`0.72σ`), `Godiva` **`+71.0 ± 58.5 pcm`** (`1.21σ`).
   - `/uq/covariances`: `Na-23`, `O-16`, `B-11`, `Pu-240` at `0.00%` `relFrob%`; `U-235`, `U-238`, `Pu-239`, `Pu-241` at `0.05–0.85%` `noChi%` (`0.00%` diag median); 59-replica BEPU `T_f,95 = 2853.4 K` vs `2853.5 K` (`-0.1 K`).
 - **Module Separation & Streaming Low-RSS Refactor:** Split `groupr.ml` (`groupr_weight.ml`, `groupr_transfer.ml`, `groupr.ml` with `O(log N)` slowing-down scans, threshold-guarded `MF=3` loops, hoisted nubar buffers, and `collapse_nuclide_streaming`), `errorr_native.ml` (`errorr_weights.ml`, `errorr_native.ml`), and `native_pipeline.ml` (`native_pipeline_parse.ml` with fast `MF=1 MT=451/458` slicing and streaming per-temperature `build_native_mg_from_json`). Reused scratch buffers in `mf5_energy.ml` and `mf6_correlated.ml`.
-- **M11 Package & CLI Rename (`atome_service_a` → `atome-ndgen`):** Renamed opam package, public executable, sub-library public names (`atome-ndgen.*`), `test/test_service_a.ml` → `test/test_ndgen.ml`, `atome-ndgen.opam`, CI/Makefile checks, CLI help and `version` output (`atome-ndgen 0.1.0`), and script defaults (`ATOME_NDGEN_BIN`, keeping `ATOME_SERVICE_A_BIN` fallback).
+- **M11 Package & CLI Rename (`atome_service_a` → `atome-ndgen`):** Renamed opam package, public executable, sub-library public names (`atome-ndgen.*`), `test/test_service_a.ml` → `test/test_ndgen.ml`, `atome-ndgen.opam`, CI/Makefile checks, CLI help and `version` output (`atome-ndgen 0.2.0`), and script defaults (`ATOME_NDGEN_BIN`, keeping `ATOME_SERVICE_A_BIN` fallback).
+
+### Performance, Proof Focus & Hygiene (2026-12-31)
+- **Tests & native pipeline:** **`131/131` OxCaml + `QCheck` tests passing** (`dune runtest --profile release`) with native `--no-njoy` `JEFF-3.3` pipeline (`+22.9 pcm` 3D SPX).
+- **CPU Pass 3 (Apple M2 PMU):** `broadr_point_sigma1_64` **`50.35×`** (`5.12 ms → 0.104 ms`), `groupr_collapse_ecco33_pu241` `-45%` minor GC allocations (`1.05×`), and `ndgen_kernels_pu241` saturated at `5.78 IPC` / `69.1%` TMA Useful / `10.0 MPMI`.
+- **Proof focus, error/logging & docs hygiene:** Removed Rocq bloat from `atome-ndgen` (proofs remain concentrated on kernels and Rust/CUDA/C++ code), enforced `100%` `.mli`/`.ml` doc separation, consolidated `Atome_error` boundaries (catching CLI `Sys_error`/`Failure`), and added `--quiet` / JSON structured logging.
 
 ---
 
