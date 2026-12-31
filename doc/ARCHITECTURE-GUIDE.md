@@ -1,32 +1,31 @@
 # Architecture Guide — `atome-ndgen`
 
-Visual walkthrough of the three-layer verification stack, the dual-output `NJOY2016`-replacement compiler pipeline, strict dual-opam-switch isolation, and CI gates. For theorem details and caveats, see [`PROOF-LAYERS.md`](PROOF-LAYERS.md), [`BRIDGE-MAP.md`](BRIDGE-MAP.md), [`TCB-BOUNDARIES.md`](TCB-BOUNDARIES.md), [`NJOY-MVP-SPEC.md`](NJOY-MVP-SPEC.md), and [`TESTING-AND-PROMOTION.md`](TESTING-AND-PROMOTION.md).
+Visual walkthrough of the assurance architecture, the dual-output `NJOY2016`-replacement compiler pipeline, CI gate, and OxCaml `5.4.0+ox` memory and C-FFI design. For scope and caveats, see [`TCB-BOUNDARIES.md`](TCB-BOUNDARIES.md), [`NJOY-MVP-SPEC.md`](NJOY-MVP-SPEC.md), and [`TESTING-AND-PROMOTION.md`](TESTING-AND-PROMOTION.md).
 
 ---
 
-## 1. Three-Layer Verification Stack
+## 1. Assurance Architecture
+
+`atome-ndgen` uses `OxCaml 5.4.0+ox` for compile-time safety and performance replacing legacy Fortran (`NJOY2016`), backed by runtime validators, property/fuzz tests, C23 ABI/GC discipline, and differential parity against `NJOY2016` and `OpenMC 0.15.3`. Formal deductive proofs (Rocq/Creusot/Kani) are intentionally scoped to the scientific computation solvers (`atome-core`, `atome-nuclear`, `atome-mc`, `atome-astro`), not `atome-ndgen`.
 
 <div align="center">
 
 ```mermaid
 flowchart TD
-    L1["Layer 1: rocq/theories/ (AtomeNdgen, Rocq 9.3.1, Flocq 4.2.2, Interval 4.11.5)"]
-    L1M["7 modules, 21/21 headline theorems, 217 Qed. (isolated atome-rocq switch, ND-5)"]
-    L2["Layer 2: OxCaml 5.4.0+ox (lib/, test/)"]
-    L2M["Phantom units, @@ portable, zero_alloc, closed errors, Validate, 116/116 QCheck tests"]
-    L3["Layer 3: hdf5_stubs.c C-FFI + Differential Oracles"]
-    L3M["ABI asserts, GC discipline, untimed SHA-256, NJOY2016 parity, 8-nuclide ACE check"]
-    BR["Seam check: scripts/check_bridge_map.sh (35 rows, 21/21 bijection)"]
-    TCB["Residual TCB: Rocq kernel, stdlib axioms, OxCaml/C compilers, libhdf5, raw ENDF-6"]
+    OX["OxCaml 5.4.0+ox Compile-Time Safety (lib/, bin/)"]
+    OXM["Phantom units, src/dst group indices, @@ portable, zero_alloc, closed errors"]
+    RT["Runtime Validation & Testing (test/)"]
+    RTM["Validate / Ce_validate, 130/130 Alcotest + QCheck fuzz/zero-alloc tests"]
+    FFI["C23 hdf5_stubs.c + Differential Oracles"]
+    FFIM["ABI asserts, GC discipline, untimed SHA-256, NJOY2016 parity, OpenMC / ACE checks"]
+    TCB["Residual TCB: OxCaml/C compilers, libhdf5, raw ENDF-6 evaluations"]
 
-    L1 --> L1M
-    L1M --> BR
-    BR --> L2
-    BR --> L3
-    L2 --> L2M
-    L3 --> L3M
-    L2M --> TCB
-    L3M --> TCB
+    OX --> OXM
+    OXM --> RT
+    RT --> RTM
+    RTM --> FFI
+    FFI --> FFIM
+    FFIM --> TCB
 ```
 
 </div>
@@ -70,52 +69,25 @@ flowchart TD
 
 ---
 
-## 3. Dual-Opam-Switch Isolation
-
-<div align="center">
-
-```mermaid
-flowchart TD
-    ROOT["atome-ndgen/ (single standalone git repo)"]
-    DUNE["root dune: (dirs :standard \\ rocq)"]
-    OX["OPAM_SWITCH: OxCaml 5.4.0+ox (lib/, bin/, test/)"]
-    OXOUT["_build/default/ (atome-ndgen.exe, 116/116 tests)"]
-    RS["ROCQ_SWITCH: atome-rocq OCaml 5.3.0 (rocq/)"]
-    RSOUT["rocq/_build/default/theories/ (AtomeNdgen .vo artifacts)"]
-
-    ROOT --> DUNE
-    DUNE --> OX
-    OX --> OXOUT
-    ROOT --> RS
-    RS --> RSOUT
-```
-
-</div>
-
----
-
-## 4. CI Jobs & Required Gate
+## 3. CI Jobs & Required Gate
 
 <div align="center">
 
 ```mermaid
 flowchart TD
     PUSH["PR / Push"]
-    J1["oxcaml (ubuntu + macos): style, shellcheck, opam diff, fmt, build, 116 tests, multilib CLI, version"]
-    J2["rocq-replay (ubuntu): locked atome-rocq build, style, strict axioms, 21/21 assumptions, switch, bridge"]
+    J1["oxcaml (ubuntu + macos): style, shellcheck, opam diff, fmt, build, 130 tests, multilib CLI, version"]
     GATE["ci-gate (single required status check)"]
 
     PUSH --> J1
-    PUSH --> J2
     J1 --> GATE
-    J2 --> GATE
 ```
 
 </div>
 
 ---
 
-## 5. OxCaml `5.4.0+ox` Memory Architecture & C-FFI Discipline
+## 4. OxCaml `5.4.0+ox` Memory Architecture & C-FFI Discipline
 
 `atome-ndgen` uses OxCaml `5.4.0+ox` layout, mode, and allocation-checking extensions so numerical hot paths run without minor-heap churn while retaining static memory and concurrency safety:
 
@@ -130,16 +102,11 @@ flowchart TD
 | **Audited `unsafe_*` (`SAFETY:`)** | Bounds-checked once before hot loops (`check_square`, `tape_length`, `check_f_factor_lengths`), bracketed by explicit `SAFETY:` invariant comments and fuzzed via `QCheck` | `Endf_record`, `Covariance_numeric`, `Collapse_shielding`, `Core_spectrum`, `Subgroup` |
 | **C23 HDF5 FFI (`hdf5_stubs.c`)** | Stages writes `<= ATOME_H5_STACK_ELEMS` (`64`) on the C stack (spilling larger arrays to C heap) *before* calling `caml_release_runtime_system()` and locking `atome_h5_mutex`, eliminating GC lock-order deadlocks; disables timestamps via `untimed_create_plist` for deterministic SHA-256 seals | `lib/atome_bundle/hdf5_stubs.c`, `lib/atome_bundle/hdf5.ml{,i}` |
 
-### Local Dual-Switch Setup
+### Local Switch Setup
 
 ```bash
-# 1. OxCaml 5.4.0+ox switch (lib/, bin/, test/)
+# OxCaml 5.4.0+ox switch (lib/, bin/, test/)
 opam switch create . ocaml-variants.5.4.0+ox \
   --repositories="ox=git+https://github.com/oxcaml/opam-repository.git,default=https://opam.ocaml.org"
 opam install --yes . --deps-only --with-test --with-dev-setup
-
-# 2. Isolated Rocq 9.3.1 switch (rocq/ only; excluded from root dune)
-opam switch create atome-rocq ocaml-base-compiler.5.3.0
-opam repo add --all-switches --set-default coq-released https://rocq-prover.org/opam/released
-opam switch import --switch=atome-rocq rocq/atome-rocq.opam.switch
 ```

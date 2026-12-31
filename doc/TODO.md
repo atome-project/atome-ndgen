@@ -2,24 +2,23 @@
 
 Actionable, milestone-ordered checklist for turning **`atome-ndgen`** into a standalone, Fortran-free **`NJOY2016` replacement** emitting both **`Schema 2.0/2.1` multigroup** (`atome-nuclear`) and **`Schema 3.x-CE` continuous-energy** (`atome-mc`) HDF5 bundles.
 
-For the full functional & schema specification, see [`NJOY-MVP-SPEC.md`](NJOY-MVP-SPEC.md); for verification obligations, see [`PROOF-LAYERS.md`](PROOF-LAYERS.md) and [`BRIDGE-MAP.md`](BRIDGE-MAP.md); for numeric pass/fail gates, see [`ROADMAP-VALIDATION-THRESHOLDS.md`](ROADMAP-VALIDATION-THRESHOLDS.md).
+For the full functional & schema specification, see [`NJOY-MVP-SPEC.md`](NJOY-MVP-SPEC.md); for assurance scope and TCB boundaries, see [`TCB-BOUNDARIES.md`](TCB-BOUNDARIES.md); for numeric pass/fail gates, see [`ROADMAP-VALIDATION-THRESHOLDS.md`](ROADMAP-VALIDATION-THRESHOLDS.md).
 
 ---
 
 ## Current Offline Baseline & Local Dev Loop
 
-All offline implementation tracks (Tracks 0–6) and Layer 1 Rocq proofs (`21/21` headline theorems, `217 Qed.`) are complete; only external `JEFF-3.3` / `NJOY2016` / `OpenMC-ACE` parity runs remain pending.
+All offline implementation tracks (Tracks 0–4 and Track 6) are complete; only remaining external `JEFF-3.3` / `NJOY2016` / `OpenMC-ACE` parity runs are pending.
 
 - Zero external dependencies required to run the full offline verification suite.
-- Preserves the live **`116/116`** OxCaml + `QCheck` test baseline (including `zero_alloc_unboxed_kernels`) and `atome-ndgen 0.1.0` CLI output.
+- Preserves the live **`130/130`** OxCaml + `QCheck` test baseline (including `zero_alloc_unboxed_kernels`) and `atome-ndgen 0.2.0` CLI output.
 
 ```bash
 # Inner dev loop (OxCaml 5.4.0+ox switch):
-export OPAM_SWITCH=/Users/ugo/Info_projet_perso/projects/atome/service_a
+# Uses the local _opam switch inside atome-ndgen/
 make test
 make fmt-check
 make check-all
-make check-rocq-all
 ```
 
 ---
@@ -48,7 +47,7 @@ make check-rocq-all
 
 ### 0.5 Lightweight CLI Smoke Check (`lib/atome_bundle/cli.ml`)
 - [x] Add `reconr-check` subcommand verifying combined synthetic `MF=2` (`SLBW` + `MLBW`) + `MF=3` reconstruction offline without altering `atome-ndgen version` (`atome-ndgen 0.1.0`).
-- [x] Confirm `make check-all` passes cleanly (`116/116` tests, dev build warnings-as-errors, `dune build @fmt`, `check-ocaml-style`, `check-rocq-style`, `check-axioms-strict`, `check-bridge-map`).
+- [x] Confirm `make check-all` passes cleanly (`130/130` tests, dev build warnings-as-errors, `dune build @fmt`, `check-ocaml-style`, `check-status-claims`).
 
 ---
 
@@ -72,7 +71,7 @@ make check-rocq-all
 
 ## Track 3 — `ND-3`: Native `PURR`, `MF=4/5/6` & **Schema `3.x-CE`** (Unblocks `atome-mc` `MC-2`)
 
-- [x] Implement `lib/atome_endf/purr.ml{,i}` with deterministic counter-based `SplitMix64` (matching `atome-core` `C19` / `atome-mc` `L1_MC_Prng.v`), `20` probability bands, `64` resonance ladders, and Porter-Thomas/Wigner sampling.
+- [x] Implement `lib/atome_endf/purr.ml{,i}` with deterministic counter-based `SplitMix64` (matching `atome-core` `C19`), `20` probability bands, `64` resonance ladders, and Porter-Thomas/Wigner sampling.
 - [x] Implement `mf1_nubar.ml{,i}`, `mf4_angle.ml{,i}`, `mf5_energy.ml{,i}` (incl. `MT=455` delayed fission spectra), and `mf6_correlated.ml{,i}` (`LAW=1,2,6,7`).
 - [x] Implement `lib/atome_bundle/ce_{types,validate,writer,reader}.ml{,i}` emitting deterministic SHA-256-sealed `Schema 3.0.0-ce` bundles (including `nubar`, `mf4`, `mf5`, `mf6` round-trip) via `build-ce`.
 - [ ] Pass `<= 0.1%` URR self-shielding parity vs `NJOY2016 PURR` across `[1, 1e10]` barn dilutions. *(JEFF-3.3 v8b Colab run reached +22.9 pcm vs NJOY2016 on 3D 919-SA Superphénix and +0.5/+43.0/+71.0 pcm CE+URR parity in OpenMC 0.15.3; remaining: < 10 pcm closure, MF=32 resonance-parameter covariances, 8-nuclide ACE cross-validation, and Level 3 export-openmc-h5)*
@@ -86,15 +85,6 @@ make check-rocq-all
 - [x] Implement `lib/atome_endf/mf3x_cov.ml{,i}` and `errorr_native.ml{,i}` (`MF=31/33/35` incl. direct `MF=35` §35.2 `LIST`s, `LB=5` symmetric, `LB=6` rectangular, and `NC` `LTY=0` linear combinations) feeding existing `Covariance.psd_clip` + Cholesky packing.
 - [x] Add `build-native-mg` CLI subcommand and `--no-njoy` flag to `scripts/colab_jeff33_pipeline.sh` (verified `--dry-run --no-njoy --skip-openmc`).
 - [ ] Verify `<= 0.05%` multigroup XS parity, `<= 1e-4` covariance rel norm, `< 10 pcm` Superphénix reactivity parity, byte-identical macOS/Linux SHA-256, and `>= 10x` multicore speedup via `scripts/bench_njoy_parity.sh`. *(JEFF-3.3 v8b Colab run reached +22.9 pcm vs NJOY2016 on 3D 919-SA Superphénix and +0.5/+43.0/+71.0 pcm CE+URR parity in OpenMC 0.15.3; remaining: < 10 pcm closure, MF=32 resonance-parameter covariances, 8-nuclide ACE cross-validation, and Level 3 export-openmc-h5)*
-
----
-
-## Track 5 — `ND-5`: Layer 1 Rocq Proofs (`AtomeNdgen`) & CI `rocq-replay` *(Complete)*
-
-- [x] Discharge all `7` `rocq/theories/L1_ND_*.v` modules (`21` headline theorems, `217 Qed.`, `0 Admitted`, `0` custom axioms, concrete non-vacuity witnesses).
-- [x] Replace scaffold guard in `scripts/check_rocq_assumptions.sh` with fail-closed `21/21` `Print Assumptions` audit (`1` closed, `20` stdlib-classical, `0` disallowed).
-- [x] Upgrade `scripts/check_bridge_map.sh` to enforce exact `21/21` theorem bijection across `doc/BRIDGE-MAP.md`, `scripts/check_rocq_assumptions.sh`, and `rocq/theories/*.v`.
-- [x] Upgrade CI `proof-scaffold` job to full `rocq-replay` on the locked `atome-rocq` package set (`dune build --root rocq`, `check_rocq_style.sh`, `check_rocq_axioms.sh --strict`, `check_rocq_assumptions.sh`, `check_rocq_switch.sh`, `check_bridge_map.sh`).
 
 ---
 

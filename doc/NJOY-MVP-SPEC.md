@@ -2,7 +2,7 @@
 
 Concrete functional, mathematical, and data-schema specification for replacing **`NJOY2016` (`2016.80`)** with native multicore **OxCaml** inside **`atome-ndgen`** across all fast-spectrum SFR multigroup (`Schema 2.0.0`/`2.1.0` → `atome-nuclear`) and continuous-energy (`Schema 3.x-CE` → `atome-mc`) pipelines.
 
-For the actionable step-by-step checklist, see [`TODO.md`](TODO.md). For numeric pass/fail thresholds, see [`ROADMAP-VALIDATION-THRESHOLDS.md`](ROADMAP-VALIDATION-THRESHOLDS.md). For formal proof obligations, see [`PROOF-LAYERS.md`](PROOF-LAYERS.md).
+For the actionable step-by-step checklist, see [`TODO.md`](TODO.md). For numeric pass/fail thresholds, see [`ROADMAP-VALIDATION-THRESHOLDS.md`](ROADMAP-VALIDATION-THRESHOLDS.md). For assurance scope and TCB boundaries, see [`TCB-BOUNDARIES.md`](TCB-BOUNDARIES.md).
 
 ---
 

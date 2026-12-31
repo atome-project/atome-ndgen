@@ -7,23 +7,6 @@ on:
   workflow_dispatch:
 
 jobs:
-  rocq-replay:
-    name: Weekly Rocq 9.3.1 Replay
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/atome-project/rocq:9.3.1
-    env:
-      ATOME_REQUIRE_ROCQ: "1"
-    steps:
-      - uses: actions/checkout@v6
-      - run: |
-          ./scripts/check_rocq_switch.sh
-          make rocq
-          ./scripts/check_rocq_style.sh
-          ./scripts/check_rocq_axioms.sh --strict
-          make check-assumptions
-          ./scripts/check_bridge_map.sh
-
   oxcaml-regression:
     name: Weekly OxCaml 5.4.0+ox Suite
     runs-on: ubuntu-latest

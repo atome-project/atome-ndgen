@@ -1,3 +1,0 @@
-(rocq.theory
- (name AtomeNdgen)
- (theories Stdlib Flocq Coquelicot Interval Bignums mathcomp HB elpi elpi_elpi elpi_examples Ltac2))

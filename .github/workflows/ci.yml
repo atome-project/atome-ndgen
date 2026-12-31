@@ -92,33 +92,13 @@ jobs:
           echo "version: ${GOT}"
           test "${GOT}" = "atome-ndgen 0.2.0"
 
-  rocq-replay:
-    name: Rocq 9.3.1 / Flocq 4.2.2 / Interval Replay & Switch-Lock Audit
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/atome-project/rocq:9.3.1
-    env:
-      ATOME_REQUIRE_ROCQ: "1"
-    steps:
-      - uses: actions/checkout@v6
-      - name: Verify locked switch, build Rocq proofs & run strict/assumption/bridge audits
-        run: |
-          ./scripts/check_rocq_switch.sh
-          make rocq
-          ./scripts/check_rocq_style.sh
-          ./scripts/check_rocq_axioms.sh --strict
-          make check-assumptions
-          ./scripts/check_bridge_map.sh
-
   ci-gate:
     name: Required CI Gate
     if: always()
-    needs: [oxcaml, rocq-replay]
+    needs: [oxcaml]
     runs-on: ubuntu-latest
     steps:
       - name: Require all CI jobs to succeed
         run: |
           echo "oxcaml=${{ needs.oxcaml.result }}"
-          echo "rocq-replay=${{ needs.rocq-replay.result }}"
           test "${{ needs.oxcaml.result }}" = "success"
-          test "${{ needs.rocq-replay.result }}" = "success"
