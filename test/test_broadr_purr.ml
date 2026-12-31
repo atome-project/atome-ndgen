@@ -18,9 +18,15 @@ let test_broadr_inv_v_and_constant () =
   let dt = 300.0 in
   let alpha = awr /. (Broadr.k_boltzmann_ev_per_k *. dt) in
   let inv_sqrt_pi = 1.0 /. sqrt (4.0 *. atan 1.0) in
+  let prep_const = Broadr.prepare_point ~awr ~delta_t_k:dt const_g in
   List.iter
     (fun e ->
       let got = Broadr.broaden_point ~awr ~delta_t_k:dt const_g e in
+      let got_p = Broadr.broaden_point_prepared prep_const e in
+      Alcotest.(check int64)
+        "prepared matches broaden_point bitwise"
+        (Int64.bits_of_float got)
+        (Int64.bits_of_float got_p);
       let y = sqrt (alpha *. e) in
       let expected =
         10.0

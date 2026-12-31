@@ -32,6 +32,14 @@ type seg_coeffs_1 =
   ; b : float array
   }
 
+type prepared_point_xs =
+  { pp_grid : Reconr.pointwise_xs
+  ; pp_xs : float array
+  ; pp_sc : seg_coeffs_1
+  ; pp_alpha : float
+  ; pp_bypass : bool
+  }
+
 type seg_coeffs_4 =
   { a_el : float array
   ; b_el : float array
@@ -757,6 +765,35 @@ let[@zero_alloc] broaden_4_xs
 
 (* - functions section - *)
 
+let prepare_point
+  ~(awr : float)
+  ~(delta_t_k : float)
+  (g : Reconr.pointwise_xs)
+  : prepared_point_xs
+  =
+  if delta_t_k <= 0.0 || awr <= 0.0 || Array.length g.energies_ev = 0
+  then
+    { pp_grid = g
+    ; pp_xs = [||]
+    ; pp_sc = { a = [||]; b = [||] }
+    ; pp_alpha = 0.0
+    ; pp_bypass = true
+    }
+  else (
+    let alpha = awr /. (k_boltzmann_ev_per_k *. delta_t_k) in
+    let xs = Array.map (fun e -> sqrt (alpha *. Float.max 0.0 e)) g.energies_ev in
+    let sc = precompute_seg_coeffs_1 xs g.sigma_b in
+    { pp_grid = g; pp_xs = xs; pp_sc = sc; pp_alpha = alpha; pp_bypass = false })
+;;
+
+let broaden_point_prepared (p : prepared_point_xs) (e_ev : float) : float =
+  if p.pp_bypass
+  then Reconr.eval_linear p.pp_grid e_ev
+  else
+    F.to_float
+      (broaden_point_xs_precomp p.pp_xs p.pp_grid.sigma_b p.pp_sc p.pp_alpha e_ev)
+;;
+
 let broaden_point
   ~(awr : float)
   ~(delta_t_k : float)
@@ -764,13 +801,7 @@ let broaden_point
   (e_ev : float)
   : float
   =
-  if delta_t_k <= 0.0 || awr <= 0.0 || Array.length g.energies_ev = 0
-  then Reconr.eval_linear g e_ev
-  else (
-    let alpha = awr /. (k_boltzmann_ev_per_k *. delta_t_k) in
-    let xs = Array.map (fun e -> sqrt (alpha *. Float.max 0.0 e)) g.energies_ev in
-    let sc = precompute_seg_coeffs_1 xs g.sigma_b in
-    F.to_float (broaden_point_xs_precomp xs g.sigma_b sc alpha e_ev))
+  broaden_point_prepared (prepare_point ~awr ~delta_t_k g) e_ev
 ;;
 
 let broaden_grid

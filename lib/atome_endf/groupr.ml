@@ -432,12 +432,14 @@ let collapse_temp_block_inner
     let acc_buf = Array.make 19 0.0 in
     let nu_num = if n_nb > 0 then Array.make n_nb 0.0 else [||] in
     let nu_flx_num = if n_nb > 0 then Array.make n_nb 0.0 else [||] in
+    let has_mf3 = mf3 <> [] in
     for iz = 0 to n_s0 - 1 do
       let s0 = Units.to_float cfg.sigma0_b.(iz) in
       let s0_u = F.of_float s0 in
-      let sd_opt =
+      let finite_s0 = Float.is_finite s0 && s0 < 1e9 in
+      let has_sd, sd_phi_arr, sd_fehi =
         match cfg.weight_mode with
-        | Njoy_pipeline.Iwt4_analytic _ -> None
+        | Njoy_pipeline.Iwt4_analytic _ -> false, [||], 0.0
         | Njoy_pipeline.Iwt_neg4_slowing_down { iwt4 = iw; fehi_ev; sigpot_b; _ } ->
           let fehi = Units.to_float fehi_ev in
           let sd_phi =
@@ -451,7 +453,7 @@ let collapse_temp_block_inner
               ~sigma_tot_b:ti.xs.total.grid.sigma_b
               ~sigma_el_b:xs_el
           in
-          Some (sd_phi, fehi)
+          true, sd_phi, fehi
       in
       let is_inf = iz = iz_inf in
       for grp = 0 to g - 1 do
@@ -462,7 +464,7 @@ let collapse_temp_block_inner
         then (
           Array.fill nu_num 0 n_nb 0.0;
           Array.fill nu_flx_num 0 n_nb 0.0);
-        let eval_quad_pt ~e ~wq ~el_mf3 ~cp_mf3 ~fs_mf3 ~ot_mf3 ~sd_v =
+        let eval_quad_pt e wq el_mf3 cp_mf3 fs_mf3 ot_mf3 sd_v =
           let phi_base =
             F.to_float
               (eval_iwt4_precomputed_u
@@ -508,7 +510,6 @@ let collapse_temp_block_inner
           let scpf = F.to_float scp in
           let sfsf = F.to_float sfs in
           let sotf = F.to_float sot in
-          let has_mf3 = mf3 <> [] in
           let s_n2n = if has_mf3 && e >= e_th_16 then eval_mf3_opt mf3_16 e else 0.0 in
           let s_n3n = if has_mf3 && e >= e_th_17 then eval_mf3_opt mf3_17 e else 0.0 in
           let s_np = if has_mf3 && e >= e_th_103 then eval_mf3_opt mf3_103 e else 0.0 in
@@ -549,7 +550,6 @@ let collapse_temp_block_inner
               else sotf, stf_raw)
             else sotf, stf_raw
           in
-          let finite_s0 = Float.is_finite s0 && s0 < 1e9 in
           let phi_nr_wt =
             if finite_s0 then (s0 +. sd_sigpot_b) /. Float.max 1e-12 (stf +. s0) else 1.0
           in
@@ -602,20 +602,18 @@ let collapse_temp_block_inner
           let v_m_s = 1.38316e4 *. sqrt e in
           acc_buf.(13) <- acc_buf.(13) +. (w_val /. v_m_s)
         in
+        let eval_sd e t sd_k =
+          if has_sd && sd_k >= -1 && e <= sd_fehi
+          then
+            if sd_k < 0
+            then sd_phi_arr.(0)
+            else if sd_k >= n_xs - 1
+            then sd_phi_arr.(n_xs - 1)
+            else sd_phi_arr.(sd_k) +. (t *. (sd_phi_arr.(sd_k + 1) -. sd_phi_arr.(sd_k)))
+          else 0.0
+        in
         let integrate_seg
-          ~a_e
-          ~b_e
-          ~ek0
-          ~inv_dek
-          ~el0
-          ~del
-          ~cp0
-          ~dcp
-          ~fs0
-          ~dfs
-          ~ot0
-          ~dot
-          ~sd_info
+          a_e b_e ek0 inv_dek el0 del cp0 dcp fs0 dfs ot0 dot sd_k
           =
           if b_e > a_e
           then (
@@ -624,92 +622,78 @@ let collapse_temp_block_inner
               then min 16 (max 1 (int_of_float (ceil (log (b_e /. a_e) /. 0.05))))
               else 1
             in
-            let eval_sub u0 u1 =
-              let du = u1 -. u0 in
+            if n_sub = 1
+            then (
+              let du = b_e -. a_e in
               if du > 0.0
               then (
                 let w = 0.5 *. du in
-                let eval_one e =
-                  let t = (e -. ek0) *. inv_dek in
-                  let sd_v =
-                    match sd_info with
-                    | Some (sd_phi, k, fehi) when e <= fehi ->
-                      if k < 0
-                      then sd_phi.(0)
-                      else if k >= n_xs - 1
-                      then sd_phi.(n_xs - 1)
-                      else sd_phi.(k) +. (t *. (sd_phi.(k + 1) -. sd_phi.(k)))
-                    | _ -> 0.0
-                  in
-                  eval_quad_pt
-                    ~e
-                    ~wq:w
-                    ~el_mf3:(el0 +. (t *. del))
-                    ~cp_mf3:(cp0 +. (t *. dcp))
-                    ~fs_mf3:(fs0 +. (t *. dfs))
-                    ~ot_mf3:(ot0 +. (t *. dot))
-                    ~sd_v
-                in
-                eval_one (u0 +. (gl2_a *. du));
-                eval_one (u0 +. (gl2_b *. du)))
-            in
-            if n_sub = 1
-            then eval_sub a_e b_e
+                let ea = a_e +. (gl2_a *. du) in
+                let ta = (ea -. ek0) *. inv_dek in
+                eval_quad_pt
+                  ea
+                  w
+                  (el0 +. (ta *. del))
+                  (cp0 +. (ta *. dcp))
+                  (fs0 +. (ta *. dfs))
+                  (ot0 +. (ta *. dot))
+                  (eval_sd ea ta sd_k);
+                let eb = a_e +. (gl2_b *. du) in
+                let tb = (eb -. ek0) *. inv_dek in
+                eval_quad_pt
+                  eb
+                  w
+                  (el0 +. (tb *. del))
+                  (cp0 +. (tb *. dcp))
+                  (fs0 +. (tb *. dfs))
+                  (ot0 +. (tb *. dot))
+                  (eval_sd eb tb sd_k)))
             else (
               let ratio = (b_e /. a_e) ** (1.0 /. float_of_int n_sub) in
               let mutable u0 = a_e in
               for s = 0 to n_sub - 1 do
                 let u1 = if s = n_sub - 1 then b_e else u0 *. ratio in
-                eval_sub u0 u1;
+                let du = u1 -. u0 in
+                if du > 0.0
+                then (
+                  let w = 0.5 *. du in
+                  let ea = u0 +. (gl2_a *. du) in
+                  let ta = (ea -. ek0) *. inv_dek in
+                  eval_quad_pt
+                    ea
+                    w
+                    (el0 +. (ta *. del))
+                    (cp0 +. (ta *. dcp))
+                    (fs0 +. (ta *. dfs))
+                    (ot0 +. (ta *. dot))
+                    (eval_sd ea ta sd_k);
+                  let eb = u0 +. (gl2_b *. du) in
+                  let tb = (eb -. ek0) *. inv_dek in
+                  eval_quad_pt
+                    eb
+                    w
+                    (el0 +. (tb *. del))
+                    (cp0 +. (tb *. dcp))
+                    (fs0 +. (tb *. dfs))
+                    (ot0 +. (tb *. dot))
+                    (eval_sd eb tb sd_k));
                 u0 <- u1
               done))
         in
         if n_xs = 0
         then ()
         else if n_xs = 1
-        then (
-          let sd_info =
-            match sd_opt with
-            | Some (sd_phi, fehi) -> Some (sd_phi, 0, fehi)
-            | None -> None
-          in
+        then
           integrate_seg
-            ~a_e:e_lo
-            ~b_e:e_hi
-            ~ek0:xs_es.(0)
-            ~inv_dek:0.0
-            ~el0:xs_el.(0)
-            ~del:0.0
-            ~cp0:xs_cp.(0)
-            ~dcp:0.0
-            ~fs0:xs_fs.(0)
-            ~dfs:0.0
-            ~ot0:xs_ot.(0)
-            ~dot:0.0
-            ~sd_info)
+            e_lo e_hi xs_es.(0) 0.0 xs_el.(0) 0.0 xs_cp.(0) 0.0 xs_fs.(0) 0.0
+            xs_ot.(0) 0.0 0
         else (
           if e_lo < xs_es.(0)
           then (
             let b_e = Float.min e_hi xs_es.(0) in
-            let sd_info =
-              match sd_opt with
-              | Some (sd_phi, fehi) -> Some (sd_phi, -1, fehi)
-              | None -> None
-            in
             integrate_seg
-              ~a_e:e_lo
-              ~b_e
-              ~ek0:xs_es.(0)
-              ~inv_dek:0.0
-              ~el0:xs_el.(0)
-              ~del:0.0
-              ~cp0:xs_cp.(0)
-              ~dcp:0.0
-              ~fs0:xs_fs.(0)
-              ~dfs:0.0
-              ~ot0:xs_ot.(0)
-              ~dot:0.0
-              ~sd_info);
+              e_lo b_e xs_es.(0) 0.0 xs_el.(0) 0.0 xs_cp.(0) 0.0 xs_fs.(0) 0.0
+              xs_ot.(0) 0.0 (-1));
           let k_start = max 0 (find_first_gt xs_es n_xs e_lo - 1) in
           let mutable k = k_start in
           while k < n_xs - 1 && xs_es.(k) < e_hi do
@@ -718,51 +702,30 @@ let collapse_temp_block_inner
             let a_e = Float.max e_lo ek0 in
             let b_e = Float.min e_hi ek1 in
             if b_e > a_e && ek1 > ek0
-            then (
-              let sd_info =
-                match sd_opt with
-                | Some (sd_phi, fehi) -> Some (sd_phi, k, fehi)
-                | None -> None
-              in
+            then
               integrate_seg
-                ~a_e
-                ~b_e
-                ~ek0
-                ~inv_dek:(1.0 /. (ek1 -. ek0))
-                ~el0:xs_el.(k)
-                ~del:(xs_el.(k + 1) -. xs_el.(k))
-                ~cp0:xs_cp.(k)
-                ~dcp:(xs_cp.(k + 1) -. xs_cp.(k))
-                ~fs0:xs_fs.(k)
-                ~dfs:(xs_fs.(k + 1) -. xs_fs.(k))
-                ~ot0:xs_ot.(k)
-                ~dot:(xs_ot.(k + 1) -. xs_ot.(k))
-                ~sd_info);
+                a_e
+                b_e
+                ek0
+                (1.0 /. (ek1 -. ek0))
+                xs_el.(k)
+                (xs_el.(k + 1) -. xs_el.(k))
+                xs_cp.(k)
+                (xs_cp.(k + 1) -. xs_cp.(k))
+                xs_fs.(k)
+                (xs_fs.(k + 1) -. xs_fs.(k))
+                xs_ot.(k)
+                (xs_ot.(k + 1) -. xs_ot.(k))
+                k;
             k <- k + 1
           done;
           if e_hi > xs_es.(n_xs - 1)
           then (
             let last = n_xs - 1 in
             let a_e = Float.max e_lo xs_es.(last) in
-            let sd_info =
-              match sd_opt with
-              | Some (sd_phi, fehi) -> Some (sd_phi, last, fehi)
-              | None -> None
-            in
             integrate_seg
-              ~a_e
-              ~b_e:e_hi
-              ~ek0:xs_es.(last)
-              ~inv_dek:0.0
-              ~el0:xs_el.(last)
-              ~del:0.0
-              ~cp0:xs_cp.(last)
-              ~dcp:0.0
-              ~fs0:xs_fs.(last)
-              ~dfs:0.0
-              ~ot0:xs_ot.(last)
-              ~dot:0.0
-              ~sd_info));
+              a_e e_hi xs_es.(last) 0.0 xs_el.(last) 0.0 xs_cp.(last) 0.0
+              xs_fs.(last) 0.0 xs_ot.(last) 0.0 last));
         let idx = (iz * g) + grp in
         let wf = acc_buf.(0) in
         flx_a.(idx) <- wf;

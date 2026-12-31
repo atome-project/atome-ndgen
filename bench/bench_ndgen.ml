@@ -561,6 +561,9 @@ let run_suite ~(fixtures : string) ~(min_ms : float) ~(samples : int)
          :: !dom_rows)
     [ 1; 2; 4; 8 ];
   let broadr_energies = Array.init 64 (fun i -> 1.0 +. (0.8 *. Float.of_int i)) in
+  let broadr_prep =
+    Broadr.prepare_point ~awr:mf2_sec.awr ~delta_t_k:300.0 pu_recon.total.grid
+  in
   add
     (bench_kernel
        ~name:"broadr_point_sigma1_64"
@@ -570,19 +573,13 @@ let run_suite ~(fixtures : string) ~(min_ms : float) ~(samples : int)
        ~fixed_batch:None
        ~ops_per_call:64.0
        ~unit:"pt/s"
-       ~detail:"exact SIGMA1 H0..H4 unboxed"
+       ~detail:"exact SIGMA1 H0..H4 prepared zero_alloc"
        ~alloc_calls:4
        (fun n ->
           let mutable acc = 0.0 in
           for _ = 1 to n do
             for i = 0 to 63 do
-              acc
-              <- acc
-                 +. Broadr.broaden_point
-                      ~awr:mf2_sec.awr
-                      ~delta_t_k:300.0
-                      pu_recon.total.grid
-                      broadr_energies.(i)
+              acc <- acc +. Broadr.broaden_point_prepared broadr_prep broadr_energies.(i)
             done
           done;
           ignore (Sys.opaque_identity acc)));
