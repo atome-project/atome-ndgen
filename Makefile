@@ -2,7 +2,7 @@
 OPAM_EXEC := $(if $(OPAM_SWITCH),opam exec --switch="$(OPAM_SWITCH)" --,opam exec --)
 ROCQ_SWITCH ?= atome-rocq
 ROCQ_EXEC := opam exec --switch="$(ROCQ_SWITCH)" --
-.PHONY: help build dev-build test fmt fmt-check rocq rocq-clean \
+.PHONY: help build dev-build test bench fmt fmt-check rocq rocq-clean \
 	check-ocaml-style check-rocq-style check-axioms check-axioms-strict \
 	check-assumptions check-rocq-switch check-bridge-map check-status-claims check-rocq-all check-all
 
@@ -11,6 +11,7 @@ help:
 	@echo "  make build              Release build (dune build --profile release)"
 	@echo "  make dev-build          Dev build with warnings as errors (dune build)"
 	@echo "  make test               Run all 116 OxCaml + QCheck tests"
+	@echo "  make bench              Run in-process OxCaml kernel microbenchmark suite"
 	@echo "  make fmt                Format OxCaml sources (dune fmt)"
 	@echo "  make fmt-check          Verify ocamlformat compliance (dune build @fmt)"
 	@echo "  make rocq               Out-of-tree Rocq build (ROCQ_SWITCH=$(ROCQ_SWITCH))"
@@ -34,6 +35,9 @@ dev-build:
 
 test:
 	$(OPAM_EXEC) dune runtest --profile release
+
+bench:
+	$(OPAM_EXEC) dune exec --profile release bench/bench_ndgen.exe -- --fixtures test/fixtures
 
 fmt:
 	$(OPAM_EXEC) dune fmt
