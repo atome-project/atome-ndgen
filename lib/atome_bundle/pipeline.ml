@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** End-to-end ENDF/GENDF/ERRORR ingestion, optional collapse, and HDF5 bundle build
-    orchestrator. *)
+(* End-to-end ENDF/GENDF/ERRORR ingestion, optional collapse, and HDF5 bundle build
+   orchestrator. *)
 
 open Atome_units
 open Atome_endf
@@ -68,10 +68,10 @@ type build_config = Pipeline_config.build_config =
 let ( let* ) = Result.bind
 let wrap_err f r = Result.map_error f r
 
-(** Builds and writes a validated [bundle.h5] + [manifest.json] in [out_dir]. Runs
-    parallel ENDF/GENDF parsing across domains concurrently with input SHA-256 hashing,
-    replays results in deterministic config order, optionally collapses fine groups, and
-    attaches schema 2.0 ERRORR covariances on the final grid. *)
+(* Builds and writes a validated [bundle.h5] + [manifest.json] in [out_dir]. Runs parallel
+   ENDF/GENDF parsing across domains concurrently with input SHA-256 hashing, replays
+   results in deterministic config order, optionally collapses fine groups, and attaches
+   schema 2.0 ERRORR covariances on the final grid. *)
 let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config)
   : (string, Atome_error.App.t) result
   =
@@ -199,16 +199,13 @@ let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config
       match cfg.delayed_lambda_s_inv with
       | Some arr -> arr
       | None ->
-        (match
-           List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.delayed_lambda_s_inv) gnucs
-         with
-         | Some arr when Array.length arr > 0 -> Units.s_inv_array arr
-         | _ ->
-           [%log.t.warn
-             assemble_log
-               "delayed_lambda_s_inv missing from config and GENDF; using JEFF-3.3 \
-                8-group default"];
-           jeff_default_delayed_lambda)
+        resolve_delayed_lambda
+          ~on_default:(fun () ->
+            [%log.t.warn
+              assemble_log
+                "delayed_lambda_s_inv missing from config and GENDF; using JEFF-3.3 \
+                 8-group default"])
+          gnucs
     in
     let i_del = Array.length delayed_lambda_s_inv in
     let l_max =
@@ -244,34 +241,28 @@ let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config
       sf_ylds;
     (* Inv velocity from MT=259 (converted to s/cm in Gendf), else E_mid fallback *)
     let base_inv_vel =
-      match
-        List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.inv_vel_s_per_cm) gnucs
-      with
-      | Some iv when Array.length iv = g -> iv
-      | _ ->
-        [%log.t.warn assemble_log "MT=259 1/v missing in GENDF; using E_mid fallback"];
-        Array.init g (fun grp ->
-          let e_hi = Units.to_float g0.energy_bounds_ev.(grp) in
-          let e_lo = Units.to_float g0.energy_bounds_ev.(grp + 1) in
-          let e_mid = Float.sqrt (e_hi *. e_lo) in
-          let v_cm_s = 1.38316e6 *. Float.sqrt e_mid in
-          1.0 /. v_cm_s)
+      resolve_base_inv_vel
+        ~on_fallback:(fun () ->
+          [%log.t.warn assemble_log "MT=259 1/v missing in GENDF; using E_mid fallback"])
+        ~energy_bounds_ev:(Units.float_array_of_ev g0.energy_bounds_ev)
+        ~g
+        gnucs
     in
     let inv_velocity_s_per_cm =
       Array.init (n_reg * g) (fun k -> base_inv_vel.(k mod g))
     in
     let dancoff_arr =
-      if Array.length cfg.dancoff = n_reg * g
-      then cfg.dancoff
-      else if Array.length cfg.dancoff = n_reg
-      then Array.init (n_reg * g) (fun k -> cfg.dancoff.(k / g))
-      else (
-        [%log.t.warn
-          assemble_log
-            "dancoff array length mismatch; using unverified 0.30 fallback"
-            ~got:(Array.length cfg.dancoff : int)
-            ~expected:(n_reg * g : int)];
-        Array.make (n_reg * g) 0.30)
+      expand_dancoff
+        ~on_mismatch:(fun ~got ~expected ->
+          [%log.t.warn
+            assemble_log
+              "dancoff array length mismatch; using unverified 0.30 fallback"
+              ~got:(got : int)
+              ~expected:(expected : int)])
+        ~fallback:0.30
+        ~n_reg
+        ~g
+        cfg.dancoff
     in
     let* escape_xs =
       wrap_err
@@ -313,11 +304,7 @@ let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config
     in
     let assemble_nuclide (gn : Gendf.gendf_nuclide) =
       let z = Nuclide_id.to_int gn.zai in
-      let is_fiss =
-        Array.exists (fun v -> v > 0.0) gn.chi_prompt
-        || has_positive_xs gn g "fission"
-        || Array.exists (fun v -> v > 0.0) gn.nu_prompt
-      in
+      let is_fiss = is_fissile_gnuc gn g in
       let* kappa_prompt_ev, kappa_decay_ev =
         match Hashtbl.find_opt e_tbl z with
         | Some fe -> Ok (fe.kappa_prompt, fe.kappa_decay)
@@ -342,22 +329,14 @@ let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config
              Units.ev 0.0)
       in
       let decay_lambda_s_inv, lambda_sf_s_inv, decay_branching =
-        match Hashtbl.find_opt d_tbl z with
-        | Some dd ->
-          ( dd.decay_lambda
-          , dd.lambda_sf
-          , { mode_id = Array.map (fun m -> m.Mf8_mt457.mode_id) dd.modes
-            ; target_zais = Array.map (fun m -> m.Mf8_mt457.target_zai) dd.modes
-            ; branching_ratios = Array.map (fun m -> m.Mf8_mt457.branching_ratio) dd.modes
-            } )
-        | None ->
-          [%log.t.warn
-            assemble_log
-              "nuclide lacks MF8/MT457 decay data; treating as stable"
-              ~zai:(z : int)];
-          ( Units.s_inv 0.0
-          , Units.s_inv 0.0
-          , { mode_id = [||]; target_zais = [||]; branching_ratios = [||] } )
+        resolve_decay_branching
+          ~on_missing:(fun () ->
+            [%log.t.warn
+              assemble_log
+                "nuclide lacks MF8/MT457 decay data; treating as stable"
+                ~zai:(z : int)])
+          d_tbl
+          z
       in
       let* ( incident_energies_ev
            , product_zais
@@ -374,43 +353,30 @@ let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config
              ~sf:(Hashtbl.find_opt sf_tbl z))
       in
       let chi_delayed =
-        if not is_fiss
-        then Array.make (i_del * g) 0.0
-        else if Array.length gn.chi_delayed = i_del * g
-        then gn.chi_delayed
-        else (
-          [%log.t.warn
-            assemble_log
-              "fissile nuclide lacks MF5/MT455 chi_delayed; copying chi_prompt"
-              ~zai:(z : int)
-              ~got:(Array.length gn.chi_delayed : int)
-              ~expected:(i_del * g : int)];
-          let arr = Array.make (i_del * g) 0.0 in
-          for d = 0 to i_del - 1 do
-            Array.blit gn.chi_prompt 0 arr (d * g) g
-          done;
-          arr)
+        expand_chi_delayed
+          ~on_fallback:(fun ~got ~expected ->
+            [%log.t.warn
+              assemble_log
+                "fissile nuclide lacks MF5/MT455 chi_delayed; copying chi_prompt"
+                ~zai:(z : int)
+                ~got:(got : int)
+                ~expected:(expected : int)])
+          ~is_fiss
+          ~i_del
+          ~g
+          gn
       in
       let nu_delayed =
-        if not is_fiss
-        then Array.make (i_del * g) 0.0
-        else (
-          match gn.nu_delayed_per_family with
-          | Some nd_fam when Array.length nd_fam = i_del * g -> nd_fam
-          | _ ->
-            if Array.exists (fun v -> v > 0.0) gn.nu_delayed
-            then
-              [%log.t.warn
-                assemble_log
-                  "fissile nuclide lacks per-family nu_delayed; splitting total uniformly"
-                  ~zai:(z : int)];
-            let arr = Array.make (i_del * g) 0.0 in
-            for d = 0 to i_del - 1 do
-              for grp = 0 to g - 1 do
-                arr.((d * g) + grp) <- gn.nu_delayed.(grp) /. float_of_int i_del
-              done
-            done;
-            arr)
+        expand_nu_delayed
+          ~on_fallback:(fun () ->
+            [%log.t.warn
+              assemble_log
+                "fissile nuclide lacks per-family nu_delayed; splitting total uniformly"
+                ~zai:(z : int)])
+          ~is_fiss
+          ~i_del
+          ~g
+          gn
       in
       let* transmutation_branching =
         wrap_err

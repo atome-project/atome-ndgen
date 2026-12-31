@@ -25,7 +25,24 @@ open Atome_units
 (** Boltzmann constant [k_B = 8.617333262e-5 eV/K] (CODATA 2018). *)
 val k_boltzmann_ev_per_k : float
 
+(* - types section - *)
+
+(** Reusable precomputed [SIGMA1] speed knots and segment coefficients for zero-allocation
+    repeated calls to {!broaden_point_prepared}. *)
+type prepared_point_xs
+
 (* - functions section - *)
+
+(** Precomputes reduced-speed knots and linear segment coefficients once per grid. *)
+val prepare_point
+  :  awr:float
+  -> delta_t_k:float
+  -> Reconr.pointwise_xs
+  -> prepared_point_xs
+
+(** Evaluates exact [SIGMA1] Doppler-broadened cross section using a precomputed
+    {!prepared_point_xs} (zero heap allocation per call). *)
+val broaden_point_prepared : prepared_point_xs -> float -> float
 
 (** Evaluates the exact [SIGMA1] Doppler-broadened cross section at energy [e_ev] for mass
     ratio [awr] and temperature step [delta_t_k > 0]. *)

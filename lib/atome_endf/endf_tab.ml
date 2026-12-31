@@ -96,27 +96,27 @@ let law_of_int = function
   | _ -> None
 ;;
 
-(** Extracts the raw text of card [i] from [tape]. *)
+(* Extracts the raw text of card [i] from [tape]. *)
 let card_text (tape : Endf_record.tape) (i : int) : string =
   String.sub tape.text tape.line_start.(i) (tape.line_end.(i) - tape.line_start.(i))
 ;;
 
-(** Parses one integer field from a card field string. *)
+(* Parses one integer field from a card field string. *)
 let parse_int_field (field : string) : (int, E.t) result =
   match Endf_record.parse_endf_int field with
   | Ok v -> Ok v
   | Error e -> err_endf e
 ;;
 
-(** Parses one float field from a card field string. *)
+(* Parses one float field from a card field string. *)
 let parse_float_field (field : string) : (float, E.t) result =
   match Endf_record.parse_endf_float field with
   | Ok v -> Ok v
   | Error e -> err_endf e
 ;;
 
-(** Reads [nr] integer pairs (NBT, INT) from cards starting at [start_idx]. Each card
-    holds 3 pairs (6 integer fields). Returns (regions, next_idx). *)
+(* Reads [nr] integer pairs (NBT, INT) from cards starting at [start_idx]. Each card holds
+   3 pairs (6 integer fields). Returns (regions, next_idx). *)
 let read_interp_regions (tape : Endf_record.tape) (start_idx : int) (nr : int)
   : (interp_region array * int, E.t) result
   =
@@ -165,8 +165,8 @@ let read_interp_regions (tape : Endf_record.tape) (start_idx : int) (nr : int)
     loop 0 0)
 ;;
 
-(** Reads [np] float pairs (x, y) from cards starting at [start_idx]. Each card holds 3
-    pairs (6 float fields). Returns (x_arr, y_arr, next_idx). *)
+(* Reads [np] float pairs (x, y) from cards starting at [start_idx]. Each card holds 3
+   pairs (6 float fields). Returns (x_arr, y_arr, next_idx). *)
 let read_xy_pairs (tape : Endf_record.tape) (start_idx : int) (np : int)
   : (float array * float array * int, E.t) result
   =
@@ -212,8 +212,8 @@ let read_xy_pairs (tape : Endf_record.tape) (start_idx : int) (np : int)
     loop 0 0)
 ;;
 
-(** Validates that interpolation regions are non-empty, strictly ascending in [nbt],
-    bounded in [[1, n]], and end at [n]. *)
+(* Validates that interpolation regions are non-empty, strictly ascending in [nbt],
+   bounded in [[1, n]], and end at [n]. *)
 let validate_regions (regions : interp_region array) (n : int) : (unit, E.t) result =
   let nr = Array.length regions in
   if nr = 0
@@ -232,8 +232,8 @@ let validate_regions (regions : interp_region array) (n : int) : (unit, E.t) res
     check_regions 0 0)
 ;;
 
-(** Validates that [x] is finite and weakly ascending (non-decreasing), allowing ENDF-6
-    jump discontinuities where [x.(i) = x.(i - 1)]. *)
+(* Validates that [x] is finite and weakly ascending (non-decreasing), allowing ENDF-6
+   jump discontinuities where [x.(i) = x.(i - 1)]. *)
 let validate_ascending_axis (axis : float array) : (unit, E.t) result =
   let n = Array.length axis in
   if n = 0
@@ -251,8 +251,8 @@ let validate_ascending_axis (axis : float array) : (unit, E.t) result =
     check 0)
 ;;
 
-(** Validates that x/y values are finite, x is weakly ascending (allowing ENDF-6 jump
-    discontinuities), and regions are well-formed. *)
+(* Validates that x/y values are finite, x is weakly ascending (allowing ENDF-6 jump
+   discontinuities), and regions are well-formed. *)
 let validate_tab1 (regions : interp_region array) (x : float array) (y : float array)
   : (unit, E.t) result
   =
@@ -277,8 +277,8 @@ let validate_tab1 (regions : interp_region array) (x : float array) (y : float a
        | Ok () -> validate_regions regions np))
 ;;
 
-(** Parses a TAB1 record from [tape] starting at card [idx]. Returns (tab1, next_idx)
-    where next_idx is the first card after the TAB1. *)
+(* Parses a TAB1 record from [tape] starting at card [idx]. Returns (tab1, next_idx) where
+   next_idx is the first card after the TAB1. *)
 let parse_tab1_tape (tape : Endf_record.tape) (idx : int) : (tab1 * int, E.t) result =
   match Endf_record.parse_cont_tape tape idx with
   | Error e -> err_endf e
@@ -299,7 +299,7 @@ let parse_tab1_tape (tape : Endf_record.tape) (idx : int) : (tab1 * int, E.t) re
                , next_idx ))))
 ;;
 
-(** Parses a TAB2 record from [tape] starting at card [idx]. Returns (tab2, next_idx). *)
+(* Parses a TAB2 record from [tape] starting at card [idx]. Returns (tab2, next_idx). *)
 let parse_tab2_tape (tape : Endf_record.tape) (idx : int) : (tab2 * int, E.t) result =
   match Endf_record.parse_cont_tape tape idx with
   | Error e -> err_endf e
@@ -348,8 +348,8 @@ let parse_tab2_tape (tape : Endf_record.tape) (idx : int) : (tab2 * int, E.t) re
                    , next_idx )))))
 ;;
 
-(** Zero-alloc binary search: returns bracket index [i] such that
-    [x.(i) <= query < x.(i+1)], or [-1] if out of range / NaN. *)
+(* Zero-alloc binary search: returns bracket index [i] such that
+   [x.(i) <= query < x.(i+1)], or [-1] if out of range / NaN. *)
 let[@inline] [@zero_alloc] find_bracket_idx (x : float array) (query : float) : int =
   let n = Array.length x in
   if n = 0 || Float.is_nan query || query < x.(0) || query > x.(n - 1)
@@ -373,8 +373,8 @@ let find_bracket (x : float array) (query : float) : int option =
   if i < 0 then None else Some i
 ;;
 
-(** Finds the interpolation law for the bracket starting at 0-based knot [i]. The 1-based
-    right-knot index is [i+2]; finds the first region with [nbt >= i+2]. *)
+(* Finds the interpolation law for the bracket starting at 0-based knot [i]. The 1-based
+   right-knot index is [i+2]; finds the first region with [nbt >= i+2]. *)
 let[@inline] [@zero_alloc] law_for_bracket (regions : interp_region array) (i : int)
   : interp_law
   =
@@ -392,9 +392,9 @@ let[@inline] [@zero_alloc] law_for_bracket (regions : interp_region array) (i : 
   law
 ;;
 
-(** Zero-alloc TAB1 fast-path evaluator for finite in-range queries. Returns
-    [#(ok, value)] with [ok = false] when the caller should fall back to [eval_tab1] for
-    typed error reporting. *)
+(* Zero-alloc TAB1 fast-path evaluator for finite in-range queries. Returns [#(ok, value)]
+   with [ok = false] when the caller should fall back to [eval_tab1] for typed error
+   reporting. *)
 let[@zero_alloc] eval_tab1_fast_u (t : tab1) (query_u : float#) : #(bool * float#) =
   let query = F.to_float query_u in
   let n = Array.length t.x in
@@ -453,7 +453,7 @@ let[@zero_alloc] eval_tab1_fast_u (t : tab1) (query_u : float#) : #(bool * float
             #(true, F.of_float (y0 *. exp (ln_y_ratio *. ln_x_ratio /. ln_dx_ratio)))))))
 ;;
 
-(** Evaluates the TAB1 function at [query] using the appropriate INT law. *)
+(* Evaluates the TAB1 function at [query] using the appropriate INT law. *)
 let eval_tab1 (t : tab1) (query : float) : (float, E.t) result =
   let n = Array.length t.x in
   if n = 0
@@ -511,7 +511,7 @@ let eval_tab1 (t : tab1) (query : float) : (float, E.t) result =
             Ok (y0 *. exp (ln_y_ratio *. ln_x_ratio /. ln_dx_ratio))))))
 ;;
 
-(** Interpolates between [y0] at [z0] and [y1] at [z1] using [law] at [z_query]. *)
+(* Interpolates between [y0] at [z0] and [y1] at [z1] using [law] at [z_query]. *)
 let interp_between
   (law : interp_law)
   (z0 : float)
@@ -564,8 +564,8 @@ let interp_between
         Ok (y0 *. exp (ln_y_ratio *. ln_z_ratio /. ln_dz_ratio))))
 ;;
 
-(** Evaluates the TAB2 function at [(z_query, x_query)] by interpolating between child
-    TAB1 tables along [z] then evaluating at [x_query]. *)
+(* Evaluates the TAB2 function at [(z_query, x_query)] by interpolating between child TAB1
+   tables along [z] then evaluating at [x_query]. *)
 let eval_tab2 (t : tab2) (z_query : float) (x_query : float) : (float, E.t) result =
   let nz = Array.length t.z in
   if nz = 0

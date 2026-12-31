@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal parallel ENDF/GENDF/ERRORR ingestion, provenance hashing, and nuclide
-    assembly helpers for [Pipeline]. *)
+(* Internal parallel ENDF/GENDF/ERRORR ingestion, provenance hashing, and nuclide assembly
+   helpers for [Pipeline]. *)
 
 open Atome_units
 open Atome_endf
@@ -12,8 +12,8 @@ module F = Stdlib_upstream_compatible.Float_u
 
 (* - types section - *)
 
-(** One ENDF ingestion task. Immutable (a constructor over a path), so worker domains may
-    read the task array concurrently. *)
+(* One ENDF ingestion task. Immutable (a constructor over a path), so worker domains may
+   read the task array concurrently. *)
 type ingest_task =
   | Gendf_tape of string
   | Fission_energy of string
@@ -40,8 +40,8 @@ let jeff_default_delayed_lambda =
     [| 0.01246; 0.02829; 0.04252; 0.13304; 0.29247; 0.66649; 1.63478; 3.55460 |]
 ;;
 
-(** Default radiative-capture Q-values [eV] for common SFR/LWR nuclides when not
-    overridden in config. *)
+(* Default radiative-capture Q-values [eV] for common SFR/LWR nuclides when not overridden
+   in config. *)
 let default_kappa_capture_ev zai =
   match zai with
   | 50100 -> Some 1.1454e7 (* B-10(n,g)B-11 *)
@@ -71,9 +71,9 @@ let default_kappa_capture_ev zai =
   | _ -> None
 ;;
 
-(** Hashes file contents ONLY (keyed by role + basename, never directory/absolute paths)
-    via streaming 64 KiB Digestif chunks so provenance hashes are machine-independent and
-    O(1) RAM. *)
+(* Hashes file contents ONLY (keyed by role + basename, never directory/absolute paths)
+   via streaming 64 KiB Digestif chunks so provenance hashes are machine-independent and
+   O(1) RAM. *)
 let hash_input_provenance (role_paths : (string * string) list) =
   let keyed =
     List.map (fun (role, p) -> role, Filename.basename p, p) role_paths
@@ -119,8 +119,8 @@ let parse_sf_yield_file path =
   | Ok [] -> Mf8_mt454_459.parse_file ~target_mt:459 path
 ;;
 
-(** Runs one task (on any domain), buffering structured log entries (stamped when they are
-    emitted) for deterministic file-order replay through [log] on the main domain. *)
+(* Runs one task (on any domain), buffering structured log entries (stamped when they are
+   emitted) for deterministic file-order replay through [log] on the main domain. *)
 let run_ingest_task ~mat_liso ~log task =
   let buf, task_log = Atome_log.buffered_child log in
   let outcome =
@@ -152,10 +152,10 @@ let run_ingest_task ~mat_liso ~log task =
   outcome, Atome_log.Sink.buffer_entries buf
 ;;
 
-(** Results of one task category, files in order, as a sequential parse of those files
-    would produce them: buffered entries are replayed through [log] in file order and
-    parsing "stops" at the first error (later files of the category stay silent, the error
-    is wrapped in [File_context]), and an exception a parse raised is re-raised. *)
+(* Results of one task category, files in order, as a sequential parse of those files
+   would produce them: buffered entries are replayed through [log] in file order and
+   parsing "stops" at the first error (later files of the category stay silent, the error
+   is wrapped in [File_context]), and an exception a parse raised is re-raised. *)
 let replay_category ~log outcomes ~offset paths project =
   let rec loop i acc = function
     | [] -> Ok (List.rev acc |> List.concat)
@@ -209,6 +209,97 @@ let has_positive_xs (gn : Gendf.gendf_nuclide) g rx_name =
       if gn.sigma_inf.((idx * g) + grp) > 0.0 then found <- true else grp <- grp + 1
     done;
     found
+;;
+
+let is_fissile_gnuc (gn : Gendf.gendf_nuclide) g =
+  Array.exists (fun v -> v > 0.0) gn.chi_prompt
+  || has_positive_xs gn g "fission"
+  || Array.exists (fun v -> v > 0.0) gn.nu_prompt
+;;
+
+let resolve_delayed_lambda ?on_default gnucs =
+  match
+    List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.delayed_lambda_s_inv) gnucs
+  with
+  | Some arr when Array.length arr > 0 -> Units.s_inv_array arr
+  | _ ->
+    Option.iter (fun f -> f ()) on_default;
+    jeff_default_delayed_lambda
+;;
+
+let resolve_base_inv_vel ?on_fallback ~energy_bounds_ev ~g gnucs =
+  match List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.inv_vel_s_per_cm) gnucs with
+  | Some iv when Array.length iv = g -> iv
+  | _ ->
+    Option.iter (fun f -> f ()) on_fallback;
+    Array.init g (fun grp ->
+      let e_mid = Float.sqrt (energy_bounds_ev.(grp) *. energy_bounds_ev.(grp + 1)) in
+      1.0 /. (1.38316e6 *. Float.sqrt e_mid))
+;;
+
+let expand_dancoff ?on_mismatch ~fallback ~n_reg ~g arr =
+  let expected = n_reg * g in
+  let got = Array.length arr in
+  if got = expected
+  then arr
+  else if got = n_reg
+  then Array.init expected (fun k -> arr.(k / g))
+  else (
+    Option.iter (fun f -> f ~got ~expected) on_mismatch;
+    Array.make expected fallback)
+;;
+
+let empty_decay_branching =
+  { mode_id = [||]; target_zais = [||]; branching_ratios = [||] }
+;;
+
+let resolve_decay_branching ?on_missing d_tbl zai =
+  match Hashtbl.find_opt d_tbl zai with
+  | Some dd ->
+    ( dd.Mf8_mt457.decay_lambda
+    , dd.lambda_sf
+    , { mode_id = Array.map (fun m -> m.Mf8_mt457.mode_id) dd.modes
+      ; target_zais = Array.map (fun m -> m.Mf8_mt457.target_zai) dd.modes
+      ; branching_ratios = Array.map (fun m -> m.Mf8_mt457.branching_ratio) dd.modes
+      } )
+  | None ->
+    Option.iter (fun f -> f ()) on_missing;
+    Units.s_inv 0.0, Units.s_inv 0.0, empty_decay_branching
+;;
+
+let expand_chi_delayed ?on_fallback ~is_fiss ~i_del ~g (gn : Gendf.gendf_nuclide) =
+  let expected = i_del * g in
+  let got = Array.length gn.chi_delayed in
+  if not is_fiss
+  then Array.make expected 0.0
+  else if got = expected
+  then gn.chi_delayed
+  else (
+    Option.iter (fun f -> f ~got ~expected) on_fallback;
+    let arr = Array.make expected 0.0 in
+    for d = 0 to i_del - 1 do
+      Array.blit gn.chi_prompt 0 arr (d * g) g
+    done;
+    arr)
+;;
+
+let expand_nu_delayed ?on_fallback ~is_fiss ~i_del ~g (gn : Gendf.gendf_nuclide) =
+  let expected = i_del * g in
+  if not is_fiss
+  then Array.make expected 0.0
+  else (
+    match gn.nu_delayed_per_family with
+    | Some nd_fam when Array.length nd_fam = expected -> nd_fam
+    | _ ->
+      if Array.exists (fun v -> v > 0.0) gn.nu_delayed
+      then Option.iter (fun f -> f ()) on_fallback;
+      let arr = Array.make expected 0.0 in
+      for d = 0 to i_del - 1 do
+        for grp = 0 to g - 1 do
+          arr.((d * g) + grp) <- gn.nu_delayed.(grp) /. float_of_int i_del
+        done
+      done;
+      arr)
 ;;
 
 let build_transmutation_for_nuclide
@@ -433,9 +524,9 @@ let check_gnuc_grid_compatibility
   loop gnucs
 ;;
 
-(** Schema 2.0.0 covariances of the bundle [nuclides] from the configured ERRORR tapes
-    (none without [errorr_files]); their log lines go to stderr. ERRORR covariances live
-    on the GENDF group structure, so a collapsing configuration is rejected. *)
+(* Schema 2.0.0 covariances of the bundle [nuclides] from the configured ERRORR tapes
+   (none without [errorr_files]); their log lines go to stderr. ERRORR covariances live on
+   the GENDF group structure, so a collapsing configuration is rejected. *)
 let build_covariances
   ~log
   (cfg : build_config)

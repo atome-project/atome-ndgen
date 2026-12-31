@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal ENDF/GENDF/ERRORR and kernel-status error definitions re-exported by
-    [Atome_error]. *)
+(* Internal ENDF/GENDF/ERRORR and kernel-status error definitions re-exported by
+   [Atome_error]. *)
 
 module F = Stdlib_upstream_compatible.Float_u
 

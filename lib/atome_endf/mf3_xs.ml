@@ -17,7 +17,7 @@ type mf3_section =
 type pointwise_grid =
   { energies_ev : Units.ev Units.qty array
   ; sigma_b : Units.barn Units.qty array
-  (** Total cross section (sum of all sections) at each union knot. *)
+  (* Total cross section (sum of all sections) at each union knot. *)
   }
 
 (* - internal helpers section - *)
@@ -26,8 +26,8 @@ let[@cold] err_endf (e : R.t) : ('a, E.t) result = Error (E.Endf_error e)
 
 (* - functions section - *)
 
-(** Parses all MF=3 sections from [tape]. Skips SEND cards (MF=3, MT=0) and FEND/TEND
-    records. Each section is a HEAD record followed by a TAB1 record. *)
+(* Parses all MF=3 sections from [tape]. Skips SEND cards (MF=3, MT=0) and FEND/TEND
+   records. Each section is a HEAD record followed by a TAB1 record. *)
 let parse_tape (tape : Endf_record.tape) : (mf3_section list, E.t) result =
   let n = Endf_record.tape_length tape in
   let rec loop i acc =
@@ -72,9 +72,9 @@ let parse_file (path : string) : (mf3_section list, E.t) result =
   parse_string (Endf_record.read_file_string path)
 ;;
 
-(** Evaluates a single MF=3 section at energy [e_ev], returning the cross section in
-    barns. Returns [Ok 0.0] for finite energies outside the section's domain (threshold
-    reactions, upper cutoff) per ENDF-6 conventions, and rejects non-finite queries. *)
+(* Evaluates a single MF=3 section at energy [e_ev], returning the cross section in barns.
+   Returns [Ok 0.0] for finite energies outside the section's domain (threshold reactions,
+   upper cutoff) per ENDF-6 conventions, and rejects non-finite queries. *)
 let eval_section (sec : mf3_section) (e_ev : float) : (float, E.t) result =
   let x = sec.table.Endf_tab.x in
   let n = Array.length x in
@@ -95,8 +95,8 @@ let eval_section (sec : mf3_section) (e_ev : float) : (float, E.t) result =
     | Error e -> Error e)
 ;;
 
-(** Evaluates [sec] at [e_ev], snapping queries within [tol] relative distance of the
-    section endpoints so union-grid deduplication never drops a boundary knot to [0.0]. *)
+(* Evaluates [sec] at [e_ev], snapping queries within [tol] relative distance of the
+   section endpoints so union-grid deduplication never drops a boundary knot to [0.0]. *)
 let eval_section_snapped (sec : mf3_section) ~(tol : float) (e_ev : float)
   : (float, E.t) result
   =
@@ -119,11 +119,11 @@ let eval_section_snapped (sec : mf3_section) ~(tol : float) (e_ev : float)
     eval_section sec e)
 ;;
 
-(** Merges multiple MF=3 sections onto a sorted union energy grid. At each union knot,
-    every section is evaluated by interpolation with endpoint tolerance snapping;
-    out-of-domain queries return 0.0 (threshold reactions). When any partial reaction
-    ([MT <> 1]) is present, [MT = 1] is excluded from the summed [sigma_b] total to avoid
-    double counting while keeping [sigma_lists] aligned 1-to-1 with [sections]. *)
+(* Merges multiple MF=3 sections onto a sorted union energy grid. At each union knot,
+   every section is evaluated by interpolation with endpoint tolerance snapping;
+   out-of-domain queries return 0.0 (threshold reactions). When any partial reaction
+   ([MT <> 1]) is present, [MT = 1] is excluded from the summed [sigma_b] total to avoid
+   double counting while keeping [sigma_lists] aligned 1-to-1 with [sections]. *)
 let union_grid (sections : mf3_section list)
   : (pointwise_grid * float array list, E.t) result
   =

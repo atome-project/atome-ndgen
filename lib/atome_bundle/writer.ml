@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Deterministic HDF5 + manifest bundle writer using atomic staging directory swap. *)
+(* Deterministic HDF5 + manifest bundle writer using atomic staging directory swap. *)
 
 open Atome_units
 open Types
@@ -64,10 +64,10 @@ let write_file_string path s =
   Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc s)
 ;;
 
-(** Computes SHA-256 hex digest of an in-memory string. *)
+(* Computes SHA-256 hex digest of an in-memory string. *)
 let sha256_hex s = Digestif.SHA256.(digest_string s |> to_hex)
 
-(** Streams a file through [ctx] in 64 KiB chunks without loading it wholly into RAM. *)
+(* Streams a file through [ctx] in 64 KiB chunks without loading it wholly into RAM. *)
 let sha256_feed_file ctx path =
   let ic = open_in_bin path in
   let buf = Bytes.create 65_536 in
@@ -81,8 +81,8 @@ let sha256_feed_file ctx path =
       loop ctx)
 ;;
 
-(** Validates [b] and atomically emits [bundle.h5] and [manifest.json] via a staging
-    directory; returns the [bundle.h5] SHA-256 hex digest. *)
+(* Validates [b] and atomically emits [bundle.h5] and [manifest.json] via a staging
+   directory; returns the [bundle.h5] SHA-256 hex digest. *)
 let write_bundle ~out_dir (b : bundle) =
   let sha256_file_streaming path =
     sha256_feed_file (Digestif.SHA256.init ()) path

@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal reaction-index resolution, [(sqrt(T), ln(sigma0))] self-shielding grids,
-    Bondarenko/subgroup mixture solvers, and flux/current normalization for [Collapse]. *)
+(* Internal reaction-index resolution, [(sqrt(T), ln(sigma0))] self-shielding grids,
+   Bondarenko/subgroup mixture solvers, and flux/current normalization for [Collapse]. *)
 
 open Atome_units
 open Types
@@ -55,8 +55,8 @@ type region_macro_state =
   ; mac_chi : float array
   ; has_fiss : bool
   ; ss_unconverged_groups : int
-  (** groups whose [sigma0] fixed point hit the 16-pass cap before [1e-5] *)
-  ; ss_worst_rel_change : float (** largest last relative [sigma0] change among them *)
+      (* groups whose [sigma0] fixed point hit the 16-pass cap before [1e-5] *)
+  ; ss_worst_rel_change : float (* largest last relative [sigma0] change among them *)
   }
 
 type region_spectrum_data =
@@ -71,9 +71,9 @@ type region_spectrum_data =
 
 (* Reaction indexing and Bondarenko self-shielding *)
 
-(** First nuclide whose [f_factors] is not [N_rx_ss * N_T * N_s0 * G] long: the Bondarenko
-    lookups index it unchecked, and the pipeline collapses the raw bundle before [Writer]
-    validates it. *)
+(* First nuclide whose [f_factors] is not [N_rx_ss * N_T * N_s0 * G] long: the Bondarenko
+   lookups index it unchecked, and the pipeline collapses the raw bundle before [Writer]
+   validates it. *)
 let check_f_factor_lengths ~fn_name (b : bundle) : (unit, Atome_error.Collapse.t) result =
   let expected =
     Array.length b.meta.rx_ss_names
@@ -93,8 +93,8 @@ let check_f_factor_lengths ~fn_name (b : bundle) : (unit, Atome_error.Collapse.t
          })
 ;;
 
-(** Required reaction indices of [b], after checking every nuclide's f-factor table shape
-    (every collapse and slowing-down entry point resolves these first). *)
+(* Required reaction indices of [b], after checking every nuclide's f-factor table shape
+   (every collapse and slowing-down entry point resolves these first). *)
 let resolve_rx_indices ~fn_name (b : bundle) : (rx_indices, Atome_error.Collapse.t) result
   =
   match check_f_factor_lengths ~fn_name b with
@@ -173,8 +173,8 @@ let temp_bracket ~grid temp_k =
     lo, hi, Float.max 0.0 (Float.min 1.0 w))
 ;;
 
-(** Returns [#(o0, o1, ws)] where [o0, o1] are unsorted indices into [f_factors] and [ws]
-    in [0, 1] is the log-space interpolation weight for [s0_val]. Checked [@zero_alloc]. *)
+(* Returns [#(o0, o1, ws)] where [o0, o1] are unsorted indices into [f_factors] and [ws]
+   in [0, 1] is the log-space interpolation weight for [s0_val]. Checked [@zero_alloc]. *)
 let[@zero_alloc] sigma0_bracket (grid : ss_grid) (s0_val : float) : #(int * int * float#) =
   let n_s0 = grid.n_s0 in
   if n_s0 <= 1
@@ -213,8 +213,8 @@ let[@zero_alloc] sigma0_bracket (grid : ss_grid) (s0_val : float) : #(int * int 
 
 (* --------------------------------- UNSAFE --------------------------------- *)
 
-(** Bilinear [(sqrt(T), ln(sigma0))] lookup in [nuc.f_factors] using a precomputed
-    [sigma0_bracket]. Checked [@zero_alloc]. *)
+(* Bilinear [(sqrt(T), ln(sigma0))] lookup in [nuc.f_factors] using a precomputed
+   [sigma0_bracket]. Checked [@zero_alloc]. *)
 let[@inline] [@zero_alloc] interp_f_bracket
   ~(grid : ss_grid)
   ~it0
@@ -283,9 +283,9 @@ let select_active_mixture (nuclides : nuclide_data array) (mixture : (int * floa
     else Array.map (fun nuc -> nuc, 1.0) nuclides)
 ;;
 
-(** Solves the Bondarenko background cross section [sigma0_{k,g}] per nuclide in a
-    homogeneous mixture and evaluates self-shielded macroscopic cross sections and
-    f-factors. *)
+(* Solves the Bondarenko background cross section [sigma0_{k,g}] per nuclide in a
+   homogeneous mixture and evaluates self-shielded macroscopic cross sections and
+   f-factors. *)
 let solve_bondarenko_mixture_impl
   ~(sigma_e_cm_inv : float array)
   ~pchip_s0
@@ -793,8 +793,8 @@ let solve_bondarenko_mixture
 
 (* Dense pivoting and slowing-down solvers *)
 
-(** Gaussian elimination with partial pivoting on row-major [n x n] [a] and RHS [b] in
-    place. Checked [@zero_alloc]. *)
+(* Gaussian elimination with partial pivoting on row-major [n x n] [a] and RHS [b] in
+   place. Checked [@zero_alloc]. *)
 let[@zero_alloc] solve_linear_inplace (n : int) (a : float array) (b : float array) =
   for k = 0 to n - 1 do
     let mutable piv = k in
@@ -840,9 +840,9 @@ let[@zero_alloc] solve_linear_inplace (n : int) (a : float array) (b : float arr
   done
 ;;
 
-(** Normalizes scalar flux [phi] to sum to 1 (floored at [1e-30 * max_phi]) and derives
-    normalized P1 current spectrum [J(g) = phi(g) / (3 * Sigma_tr(g))], or normalizes the
-    given [current] (same flux scale, e.g. [colorset_channel_current]). *)
+(* Normalizes scalar flux [phi] to sum to 1 (floored at [1e-30 * max_phi]) and derives
+   normalized P1 current spectrum [J(g) = phi(g) / (3 * Sigma_tr(g))], or normalizes the
+   given [current] (same flux scale, e.g. [colorset_channel_current]). *)
 let normalize_phi_and_current
   ?(escape = 0.0)
   ?current
@@ -902,8 +902,8 @@ let normalize_phi_and_current
       Ok (phi, cur)))
 ;;
 
-(** Warns when some groups of a Bondarenko [sigma0] solve stopped at the iteration cap
-    (the f-factors of those groups use the last, unconverged background). *)
+(* Warns when some groups of a Bondarenko [sigma0] solve stopped at the iteration cap (the
+   f-factors of those groups use the last, unconverged background). *)
 let log_bondarenko_convergence ~log ~(solver : string) ~(temp_k : float) st =
   if st.ss_unconverged_groups > 0
   then (

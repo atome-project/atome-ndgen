@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal logging syntax import for [atome_endf] modules. *)
+(* Internal logging syntax import for [atome_endf] modules. *)
 
 (* - syntax section - *)
 

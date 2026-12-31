@@ -1,38 +1,38 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Low-level dense symmetric matrix operations for covariance processing:
-    eigendecomposition (Householder tridiagonalization + implicit QL), PSD cone
-    projection, semi-definite Cholesky, and Householder LQ factoring.
+(* Low-level dense symmetric matrix operations for covariance processing:
+   eigendecomposition (Householder tridiagonalization + implicit QL), PSD cone projection,
+   semi-definite Cholesky, and Householder LQ factoring.
 
-    Memory & safety architecture:
-    - Matrices are flat row-major [float array] slabs ([Double_array_tag] contiguous
-      IEEE-754 doubles), eliminating nested [float array array] pointer indirection.
-    - [sym_eigen_mut] transposes [Q -> Q^T] before [tql2] so Givens rotations stream
-      unit-stride contiguous rows; [psd_clip] reuses the eigenvector buffer in place as
-      [sqrt_factor]; [lower_factor_of_square_root] computes right Householder LQ at unit
-      stride with zero transpose.
-    - Every exported entry runs [check_square] up front so unchecked inner loops are
-      justified by explicit [SAFETY:] invariants; norms and residuals use [[@zero_alloc]]
-      unboxed [float#] accumulators. *)
+   Memory & safety architecture:
+   - Matrices are flat row-major [float array] slabs ([Double_array_tag] contiguous
+     IEEE-754 doubles), eliminating nested [float array array] pointer indirection.
+   - [sym_eigen_mut] transposes [Q -> Q^T] before [tql2] so Givens rotations stream
+     unit-stride contiguous rows; [psd_clip] reuses the eigenvector buffer in place as
+     [sqrt_factor]; [lower_factor_of_square_root] computes right Householder LQ at unit
+     stride with zero transpose.
+   - Every exported entry runs [check_square] up front so unchecked inner loops are
+     justified by explicit [SAFETY:] invariants; norms and residuals use [[@zero_alloc]]
+     unboxed [float#] accumulators. *)
 
 module F = Stdlib_upstream_compatible.Float_u
 
 (* - types section - *)
 
 type clip =
-  { clipped : float array (** PSD, exactly symmetric, non-negative diagonal *)
-  ; frobenius_rel : float (** [||C - C_clip||_F / ||C||_F], 0 when nothing clipped *)
-  ; n_negative : int (** eigenvalues below minus the round-off threshold *)
-  ; min_eigenvalue : float (** of the symmetrized input *)
+  { clipped : float array (* PSD, exactly symmetric, non-negative diagonal *)
+  ; frobenius_rel : float (* [||C - C_clip||_F / ||C||_F], 0 when nothing clipped *)
+  ; n_negative : int (* eigenvalues below minus the round-off threshold *)
+  ; min_eigenvalue : float (* of the symmetrized input *)
   ; sqrt_factor : float array
-  (** [B = V diag(sqrt(max(w, 0)))], row-major: [B B^T = C_clip] up to round-off *)
+  (* [B = V diag(sqrt(max(w, 0)))], row-major: [B B^T = C_clip] up to round-off *)
   }
 
 type factor =
-  { l : float array (** lower-triangular, row-major *)
-  ; llt_max_abs_err : float (** [max |L L^T - C_clip|] *)
-  ; cholesky : bool (** [false] when the QR fallback was used *)
-  ; zero_pivots : int (** zero columns of the semi-definite Cholesky attempt *)
+  { l : float array (* lower-triangular, row-major *)
+  ; llt_max_abs_err : float (* [max |L L^T - C_clip|] *)
+  ; cholesky : bool (* [false] when the QR fallback was used *)
+  ; zero_pivots : int (* zero columns of the semi-definite Cholesky attempt *)
   }
 
 (* - exceptions section - *)
@@ -43,14 +43,14 @@ exception Ql_failed of int
 
 (* Row-major n*n dense symmetric matrix operations. *)
 
-(** Raises [Invalid_argument] unless [a] is a row-major [n * n] matrix: the guard every
-    exported entry runs before its unchecked inner loops. *)
+(* Raises [Invalid_argument] unless [a] is a row-major [n * n] matrix: the guard every
+   exported entry runs before its unchecked inner loops. *)
 let check_square name (a : float array) n =
   if n < 0 || Array.length a <> n * n
   then invalid_arg (name ^ ": matrix length is not n * n")
 ;;
 
-(** Symmetrizes [a] in place to [(a + a^T) / 2]. Checked [@zero_alloc]. *)
+(* Symmetrizes [a] in place to [(a + a^T) / 2]. Checked [@zero_alloc]. *)
 let[@zero_alloc] symmetrize_inplace (a : float array) n =
   (* -------------------------------- UNSAFE -------------------------------- *)
   (* SAFETY: Caller ran [check_square] guaranteeing [Array.length a = n * n]; loop bounds
@@ -69,7 +69,7 @@ let[@zero_alloc] symmetrize_inplace (a : float array) n =
 
 (* -------------------------------- UNSAFE -------------------------------- *)
 
-(** [(A + A^T) / 2], returning a fresh symmetric matrix. *)
+(* [(A + A^T) / 2], returning a fresh symmetric matrix. *)
 let symmetrize (a : float array) n =
   let s = Array.copy a in
   symmetrize_inplace s n;
@@ -88,9 +88,9 @@ let[@zero_alloc] frobenius_sq_u (a : float array) : float# =
   acc
 ;;
 
-(** Householder tridiagonalization ([tred2]) + implicit symmetric QL with Wilkinson shifts
-    ([tql2]) operating directly on a pre-symmetrized working buffer [z] (overwritten with
-    eigenvectors [V]). *)
+(* Householder tridiagonalization ([tred2]) + implicit symmetric QL with Wilkinson shifts
+   ([tql2]) operating directly on a pre-symmetrized working buffer [z] (overwritten with
+   eigenvectors [V]). *)
 let sym_eigen_mut (z : float array) n =
   let d = Array.make n 0.0 in
   let e = Array.make n 0.0 in
@@ -293,8 +293,8 @@ let sym_eigen_mut (z : float array) n =
   d, z
 ;;
 
-(** [max |(L L^T)_ij - C_ij|] over the lower triangle as an unboxed float. Checked
-    [@zero_alloc]. *)
+(* [max |(L L^T)_ij - C_ij|] over the lower triangle as an unboxed float. Checked
+   [@zero_alloc]. *)
 let[@zero_alloc] max_abs_llt_error_u (l : float array) (c : float array) n : float# =
   let mutable e = F.of_float 0.0 in
   (* -------------------------------- UNSAFE -------------------------------- *)
@@ -351,12 +351,12 @@ let transpose (m : float array) g =
 
 (* - functions section - *)
 
-(** Frobenius norm [sqrt(sum_ij a_ij^2)] evaluated with unboxed [float#] accumulation. *)
+(* Frobenius norm [sqrt(sum_ij a_ij^2)] evaluated with unboxed [float#] accumulation. *)
 let frobenius (a : float array) = F.to_float (F.sqrt (frobenius_sq_u a))
 
-(** Symmetric eigendecomposition [A = V diag(w) V^T] via [tred2] + [tql2] on
-    [(a0 + a0^T)/2]. Returns [Error (Ql_did_not_converge _)] on non-finite input or if QL
-    iteration fails to converge. *)
+(* Symmetric eigendecomposition [A = V diag(w) V^T] via [tred2] + [tql2] on
+   [(a0 + a0^T)/2]. Returns [Error (Ql_did_not_converge _)] on non-finite input or if QL
+   iteration fails to converge. *)
 let sym_eigen (a0 : float array) n =
   check_square "Covariance.sym_eigen" a0 n;
   if not (Checks.all_finite a0)
@@ -370,9 +370,9 @@ let sym_eigen (a0 : float array) n =
     | Ql_failed m -> Error (Atome_error.Covariance.Ql_did_not_converge m))
 ;;
 
-(** Projection of [(C + C^T) / 2] on the PSD cone: negative eigenvalues are zeroed and
-    [C_clip = V diag(max(w, 0)) V^T]. Eigenvalues within round-off ([n * eps * max|w|]) of
-    zero do not trigger clipping when the diagonal is non-negative. *)
+(* Projection of [(C + C^T) / 2] on the PSD cone: negative eigenvalues are zeroed and
+   [C_clip = V diag(max(w, 0)) V^T]. Eigenvalues within round-off ([n * eps * max|w|]) of
+   zero do not trigger clipping when the diagonal is non-negative. *)
 let psd_clip (c : float array) n =
   check_square "Covariance.psd_clip" c n;
   if not (Checks.all_finite c)
@@ -525,9 +525,9 @@ let[@zero_alloc] semidefinite_cholesky_core
   zero_columns
 ;;
 
-(** Lower-triangular semi-definite Cholesky factor of the symmetric PSD [c]: a pivot not
-    above [rel_pivot_tol * max diagonal] gives a zero column. Returns [L] (row-major) and
-    the number of zero columns. *)
+(* Lower-triangular semi-definite Cholesky factor of the symmetric PSD [c]: a pivot not
+   above [rel_pivot_tol * max diagonal] gives a zero column. Returns [L] (row-major) and
+   the number of zero columns. *)
 let semidefinite_cholesky ?(rel_pivot_tol = 1e-12) (c : float array) n =
   check_square "Covariance.semidefinite_cholesky" c n;
   let l = Array.make (n * n) 0.0 in
@@ -589,10 +589,10 @@ let[@zero_alloc] lower_factor_core (l : float array) n =
 
 (* -------------------------------- UNSAFE -------------------------------- *)
 
-(** Lower-triangular [L] with [L L^T = B B^T] for a square row-major [b]: computed via
-    right Householder LQ decomposition of [B] ([B = L Q], columns of [L] sign-flipped to a
-    non-negative diagonal). Every inner loop runs at unit stride over contiguous rows of
-    [B] with zero transpose, and stays backward stable regardless of rank. *)
+(* Lower-triangular [L] with [L L^T = B B^T] for a square row-major [b]: computed via
+   right Householder LQ decomposition of [B] ([B = L Q], columns of [L] sign-flipped to a
+   non-negative diagonal). Every inner loop runs at unit stride over contiguous rows of
+   [B] with zero transpose, and stays backward stable regardless of rank. *)
 let lower_factor_of_square_root (b : float array) n =
   check_square "Covariance.lower_factor_of_square_root" b n;
   let l = Array.copy b in
@@ -600,7 +600,7 @@ let lower_factor_of_square_root (b : float array) n =
   l
 ;;
 
-(** [max |(L L^T)_ij - C_ij|] over the lower triangle (both are symmetric). *)
+(* [max |(L L^T)_ij - C_ij|] over the lower triangle (both are symmetric). *)
 let max_abs_llt_error (l : float array) (c : float array) n =
   check_square "Covariance.max_abs_llt_error" l n;
   check_square "Covariance.max_abs_llt_error" c n;
@@ -612,12 +612,12 @@ let max_diagonal (c : float array) n =
   F.to_float (max_diagonal_u c n)
 ;;
 
-(** Lower-triangular factor of [cl.clipped]: the semi-definite Cholesky factor
-    ([rel_pivot_tol] = 1e-12) when it reproduces [C_clip] within [1e-12 * max diagonal].
-    Without pivoting, that factorization amplifies round-off through the tiny pivots of
-    the rank-deficient matrices the clip produces (on rank-deficient NJOY U-238 reference
-    covariance tapes it can miss [C_clip] by ~2e-5 for variances near 1e-3); [L] then
-    comes from [lower_factor_of_square_root cl.sqrt_factor] instead. *)
+(* Lower-triangular factor of [cl.clipped]: the semi-definite Cholesky factor
+   ([rel_pivot_tol] = 1e-12) when it reproduces [C_clip] within [1e-12 * max diagonal].
+   Without pivoting, that factorization amplifies round-off through the tiny pivots of the
+   rank-deficient matrices the clip produces (on rank-deficient NJOY U-238 reference
+   covariance tapes it can miss [C_clip] by ~2e-5 for variances near 1e-3); [L] then comes
+   from [lower_factor_of_square_root cl.sqrt_factor] instead. *)
 let factor_of_clip ?(rel_pivot_tol = 1e-12) (cl : clip) n =
   check_square "Covariance.factor_of_clip" cl.clipped n;
   let max_diag = max_diagonal cl.clipped n in

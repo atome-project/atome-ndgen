@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal bundle I/O, collapse, covariance, SPH, pipeline, and application error
-    definitions re-exported by [Atome_error]. *)
+(* Internal bundle I/O, collapse, covariance, SPH, pipeline, and application error
+   definitions re-exported by [Atome_error]. *)
 
 open Error_endf
 open Error_validate

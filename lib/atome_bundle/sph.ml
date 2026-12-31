@@ -21,7 +21,7 @@ let[@inline always] is_finite_f x = x > Float.neg_infinity && x < Float.infinity
 let[@inline always] is_pos_finite_f x = x > 0.0 && x < Float.infinity
 let[@inline always] is_nonneg_finite_f x = x >= 0.0 && x < Float.infinity
 
-(** Checks that [a] is finite and strictly ascending without heap allocations. *)
+(* Checks that [a] is finite and strictly ascending without heap allocations. *)
 let[@zero_alloc] is_strictly_ascending (a : float array) =
   let n = Array.length a in
   let mutable ok = n >= 2 in
@@ -44,8 +44,8 @@ let[@zero_alloc] is_strictly_descending (a : float array) =
   ok
 ;;
 
-(** Normalizes OpenMC raw flux tallies (volume-integrated) by [region_vols.(m)] to yield
-    volume-averaged scalar flux [(n_reg * n_groups)]. *)
+(* Normalizes OpenMC raw flux tallies (volume-integrated) by [region_vols.(m)] to yield
+   volume-averaged scalar flux [(n_reg * n_groups)]. *)
 let divide_openmc_volume_flux ~region_vols ~n_groups raw =
   let n_reg = Array.length region_vols in
   if Array.length raw <> n_reg * n_groups
@@ -61,8 +61,8 @@ let divide_openmc_volume_flux ~region_vols ~n_groups raw =
     Ok out)
 ;;
 
-(** Reorders a row-major flat tensor in place of reshaping, reversing any axes flagged in
-    [reverse_axes] (used to flip OpenMC ascending energy bins into Atome order). *)
+(* Reorders a row-major flat tensor in place of reshaping, reversing any axes flagged in
+   [reverse_axes] (used to flip OpenMC ascending energy bins into Atome order). *)
 let permute_reversed_axes
   ~(dims : int array)
   ~(reverse_axes : bool array)
@@ -140,18 +140,18 @@ let write_sph_json ~path (tbl : sph_table) : (unit, Atome_error.Sph.t) result =
   | exn -> Error (Json_write_error { path; detail = Printexc.to_string exn })
 ;;
 
-(** Reads mean tally values from an OpenMC statepoint file (format v18.2).
+(* Reads mean tally values from an OpenMC statepoint file (format v18.2).
 
-    OpenMC v18.2 stores:
-    - [/tallies/tally <id>/n_realizations]: integer realization count [>= 1]
-    - [/tallies/tally <id>/results]: float64 tensor of shape [n_filter_bins, n_scores, 2]
-      containing [(sum, sum_sq)], so mean = sum / n_realizations
-    - [/tallies/tally <id>/score_bins]: 1D string dataset of length [n_scores]
-    - [/tallies/tally <id>/filters]: 1D integer filter IDs, with each filter at
-      [/tallies/filters/filter <fid>/type] and [/tallies/filters/filter <fid>/bins]
+   OpenMC v18.2 stores:
+   - [/tallies/tally <id>/n_realizations]: integer realization count [>= 1]
+   - [/tallies/tally <id>/results]: float64 tensor of shape [n_filter_bins, n_scores, 2]
+     containing [(sum, sum_sq)], so mean = sum / n_realizations
+   - [/tallies/tally <id>/score_bins]: 1D string dataset of length [n_scores]
+   - [/tallies/tally <id>/filters]: 1D integer filter IDs, with each filter at
+     [/tallies/filters/filter <fid>/type] and [/tallies/filters/filter <fid>/bins]
 
-    Ascending OpenMC energy-filter bins are automatically reversed to Atome's descending
-    group order (0 = fastest). *)
+   Ascending OpenMC energy-filter bins are automatically reversed to Atome's descending
+   group order (0 = fastest). *)
 let read_openmc_tally_mean ~h5_path ~tally_id ~(score : score_selector) ()
   : (float array, Atome_error.Sph.t) result
   =
@@ -321,12 +321,12 @@ let read_openmc_tally_mean ~h5_path ~tally_id ~(score : score_selector) ()
 
 (* Selengut SPH solvers and driver normalization *)
 
-(** Computes Selengut flux-volume-normalized SPH equivalence factors mu_[{m,g}]
-    (ATOME-SPEC-01 Eq. 3.9): mu_[{m,g}] = (phi_ref_[{m,g}] / phi_hom_[{m,g}]) * (sum_k V_k
-    phi_hom_[{k,g}] / sum_k V_k phi_ref_[{k,g}]) satisfying sum_m V_m * mu_[{m,g}] *
-    phi_hom_[{m,g}] = sum_m V_m * phi_hom_[{m,g}] (preserving total volume-integrated flux
-    and remaining invariant to arbitrary flux scaling). Flat flux arrays are indexed
-    [m * n_groups + g]. *)
+(* Computes Selengut flux-volume-normalized SPH equivalence factors mu_[{m,g}]
+   (ATOME-SPEC-01 Eq. 3.9): mu_[{m,g}] = (phi_ref_[{m,g}] / phi_hom_[{m,g}]) * (sum_k V_k
+   phi_hom_[{k,g}] / sum_k V_k phi_ref_[{k,g}]) satisfying sum_m V_m * mu_[{m,g}] *
+   phi_hom_[{m,g}] = sum_m V_m * phi_hom_[{m,g}] (preserving total volume-integrated flux
+   and remaining invariant to arbitrary flux scaling). Flat flux arrays are indexed
+   [m * n_groups + g]. *)
 let compute_sph_from_flux_ratios ~ref_flux ~hom_flux ~region_vols ~n_groups =
   let n_reg = Array.length region_vols in
   if n_reg = 0 || n_groups <= 0
@@ -373,12 +373,12 @@ let compute_sph_from_flux_ratios ~ref_flux ~hom_flux ~region_vols ~n_groups =
     | None -> Ok mu)
 ;;
 
-(** Computes volume-weighted reaction-rate SPH equivalence factors
-    [mu_vw[{m,g}] = (R_ref[{m,g}] / R_hom[{m,g}]) * (sum_k Phi_hom[{k,g}] / sum_k Phi_ref[{k,g}])],
-    preserving heterogeneous supercell reaction rates when applied to volume-weighted
-    Bondarenko cross sections [(mu * Sigma_vw) * phi_hom = R_ref * norm]. Falls back to
-    [1.0] when flux sums vanish or a region-group reaction rate is below [1e-9] of that
-    region's peak group rate (e.g. black resonance / empty thermal bins). *)
+(* Computes volume-weighted reaction-rate SPH equivalence factors
+   [mu_vw[{m,g}] = (R_ref[{m,g}] / R_hom[{m,g}]) * (sum_k Phi_hom[{k,g}] / sum_k Phi_ref[{k,g}])],
+   preserving heterogeneous supercell reaction rates when applied to volume-weighted
+   Bondarenko cross sections [(mu * Sigma_vw) * phi_hom = R_ref * norm]. Falls back to
+   [1.0] when flux sums vanish or a region-group reaction rate is below [1e-9] of that
+   region's peak group rate (e.g. black resonance / empty thermal bins). *)
 let compute_sph_from_rate_ratios ~ref_rate ~hom_rate ~ref_flux ~hom_flux ~n_groups =
   let len = Array.length ref_rate in
   if n_groups <= 0 || len = 0 || len mod n_groups <> 0
@@ -452,10 +452,9 @@ let compute_sph_from_rate_ratios ~ref_rate ~hom_rate ~ref_flux ~hom_flux ~n_grou
       Ok mu)
 ;;
 
-(** Fixed-point SPH iteration (ATOME-SPEC-01 Eq. 3.9): starting from mu^(0) = 1.0,
-    repeatedly evaluates homogenized supercell flux [eval_hom_flux mu] and updates
-    mu^(k+1) via Selengut flux-volume normalization until max_i |mu_new[i] - mu[i]| /
-    mu[i] < tol. *)
+(* Fixed-point SPH iteration (ATOME-SPEC-01 Eq. 3.9): starting from mu^(0) = 1.0,
+   repeatedly evaluates homogenized supercell flux [eval_hom_flux mu] and updates mu^(k+1)
+   via Selengut flux-volume normalization until max_i |mu_new[i] - mu[i]| / mu[i] < tol. *)
 let solve_sph_fixed_point
   ?(log = Atome_log.noop)
   ~ref_flux
@@ -519,8 +518,8 @@ let solve_sph_fixed_point
     iter 0 mu)
 ;;
 
-(** Computes Selengut SPH equivalence factors directly from reference (and optional
-    homogenized) OpenMC v18.2 statepoint HDF5 tallies, returning a validated [sph_table]. *)
+(* Computes Selengut SPH equivalence factors directly from reference (and optional
+   homogenized) OpenMC v18.2 statepoint HDF5 tallies, returning a validated [sph_table]. *)
 let sph_from_openmc_statepoint
   ~ref_h5_path
   ~tally_id
@@ -569,10 +568,10 @@ let sph_from_openmc_statepoint
                Ok tbl))))
 ;;
 
-(** Normalizes an SPH factor table relative to a homogeneous driver medium [norm_region]
-    (e.g. ["ic_mox"] in a 7-hex absorber colorset), dividing every other region's [mu[g]]
-    by [mu_norm[g]] and omitting [norm_region] so homogeneous driver fuel keeps [mu = 1.0]
-    core-wide while heterogeneous regions keep exact relative equivalence. *)
+(* Normalizes an SPH factor table relative to a homogeneous driver medium [norm_region]
+   (e.g. ["ic_mox"] in a 7-hex absorber colorset), dividing every other region's [mu[g]]
+   by [mu_norm[g]] and omitting [norm_region] so homogeneous driver fuel keeps [mu = 1.0]
+   core-wide while heterogeneous regions keep exact relative equivalence. *)
 let normalize_sph_to_region ~(norm_region : string) (tbl : sph_table)
   : (sph_table, Atome_error.Sph.t) result
   =
@@ -616,11 +615,11 @@ let normalize_sph_to_region ~(norm_region : string) (tbl : sph_table)
       | None -> Ok (Array.of_list (List.rev out)))
 ;;
 
-(** Computes volume-weighted Bondarenko SPH equivalence factors directly from
-    heterogeneous and homogenized OpenMC v18.2 statepoints using tally [rate_score]
-    (default ["absorption"]) and ["flux"] with no region volume inputs needed. When
-    [norm_region] is provided, normalizes all factors to [mu[norm_region, g] = 1.0] and
-    omits [norm_region] from the returned table. *)
+(* Computes volume-weighted Bondarenko SPH equivalence factors directly from heterogeneous
+   and homogenized OpenMC v18.2 statepoints using tally [rate_score] (default
+   ["absorption"]) and ["flux"] with no region volume inputs needed. When [norm_region] is
+   provided, normalizes all factors to [mu[norm_region, g] = 1.0] and omits [norm_region]
+   from the returned table. *)
 let sph_vw_from_openmc_statepoint
   ~ref_h5_path
   ~tally_id
@@ -673,10 +672,10 @@ let sph_vw_from_openmc_statepoint
 let load_pin_recon_json = load_sph_json
 let write_pin_recon_json = write_sph_json
 
-(** Extracts normalized per-pin power form factors `f_i = R_i / avg(R)` from an OpenMC
-    v18.2 statepoint `<distribcell>` or pin-cell tally, requiring every pin value to be
-    finite and strictly positive. If energy bins are also present (`len = n_pins * G`),
-    group fission rates are summed per pin before normalization. *)
+(* Extracts normalized per-pin power form factors `f_i = R_i / avg(R)` from an OpenMC
+   v18.2 statepoint `<distribcell>` or pin-cell tally, requiring every pin value to be
+   finite and strictly positive. If energy bins are also present (`len = n_pins * G`),
+   group fission rates are summed per pin before normalization. *)
 let extract_pin_form_factors_from_openmc
   ~h5_path
   ~tally_id

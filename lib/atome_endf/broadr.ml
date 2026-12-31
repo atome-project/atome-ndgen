@@ -32,6 +32,14 @@ type seg_coeffs_1 =
   ; b : float array
   }
 
+type prepared_point_xs =
+  { pp_grid : Reconr.pointwise_xs
+  ; pp_xs : float array
+  ; pp_sc : seg_coeffs_1
+  ; pp_alpha : float
+  ; pp_bypass : bool
+  }
+
 type seg_coeffs_4 =
   { a_el : float array
   ; b_el : float array
@@ -101,9 +109,9 @@ let[@inline always] exp_neg_sq (z : float) : float =
   if abs_float z > 27.0 then 0.0 else exp (-.(z *. z))
 ;;
 
-(** Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]] given precomputed [h0],
-    [e1 = exp(-z1^2)], and [e2 = exp(-z2^2)] so consecutive segments reuse endpoint [erfc]
-    and [exp] evaluations without repeating libm calls. *)
+(* Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]] given precomputed [h0],
+   [e1 = exp(-z1^2)], and [e2 = exp(-z2^2)] so consecutive segments reuse endpoint [erfc]
+   and [exp] evaluations without repeating libm calls. *)
 let[@inline always] [@zero_alloc] moments_from_h0_exp
   (z1f : float)
   (z2f : float)
@@ -123,10 +131,10 @@ let[@inline always] [@zero_alloc] moments_from_h0_exp
   #(F.of_float h0, F.of_float h1, F.of_float h2, F.of_float h3, F.of_float h4)
 ;;
 
-(** Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]]. Returned as an unboxed
-    5-tuple of [float#] under [[@zero_alloc]] so every piecewise-linear knot segment in
-    [broaden_point_xs] stays register-resident without allocating a 5-tuple or 5 boxed
-    floats per segment. *)
+(* Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]]. Returned as an unboxed
+   5-tuple of [float#] under [[@zero_alloc]] so every piecewise-linear knot segment in
+   [broaden_point_xs] stays register-resident without allocating a 5-tuple or 5 boxed
+   floats per segment. *)
 let[@inline] [@zero_alloc] moments (z1 : float#) (z2 : float#)
   : #(float# * float# * float# * float# * float#)
   =
@@ -142,7 +150,7 @@ let[@inline] [@zero_alloc] moments (z1 : float#) (z2 : float#)
   moments_from_h0_exp z1f z2f h0 (exp_neg_sq z1f) (exp_neg_sq z2f)
 ;;
 
-(** Unboxed Gaussian moments [H_0..H_4] over the upper tail [[z1, +inf)], checked
+(* Unboxed Gaussian moments [H_0..H_4] over the upper tail [[z1, +inf)], checked
     [[@zero_alloc]] to avoid heap boxing when closing the high-energy Doppler integral. *)
 let[@inline] [@zero_alloc] moments_inf (z1 : float#)
   : #(float# * float# * float# * float# * float#)
@@ -388,9 +396,9 @@ let precompute_seg_coeffs_4
   { a_el; b_el; a_cp; b_cp; a_fs; b_fs; a_ot; b_ot }
 ;;
 
-(** Evaluates [SIGMA1] Doppler broadening at [e_ev] using precomputed reduced speeds
-    [x_k = sqrt(alpha * E_k)] and segment coefficients [sc], caching endpoint [erfc] and
-    [exp] evaluations across consecutive segments. *)
+(* Evaluates [SIGMA1] Doppler broadening at [e_ev] using precomputed reduced speeds
+   [x_k = sqrt(alpha * E_k)] and segment coefficients [sc], caching endpoint [erfc] and
+   [exp] evaluations across consecutive segments. *)
 let[@zero_alloc] broaden_point_xs_precomp
   (xs : float array)
   (ys : float array)
@@ -537,9 +545,9 @@ let[@zero_alloc] broaden_point_xs_precomp
       F.of_float (Float.max 0.0 res)))
 ;;
 
-(** Fused 4-channel [SIGMA1] Doppler broadening sharing the window search, precomputed
-    linear coefficients [sc], shared polynomial bases [(poly_a, poly_b)], and consecutive
-    endpoint [(erfc, exp)] caches across [(elastic, capture, fission, other)]. *)
+(* Fused 4-channel [SIGMA1] Doppler broadening sharing the window search, precomputed
+   linear coefficients [sc], shared polynomial bases [(poly_a, poly_b)], and consecutive
+   endpoint [(erfc, exp)] caches across [(elastic, capture, fission, other)]. *)
 let[@zero_alloc] broaden_4_xs
   (xs : float array)
   (y_el : float array)
@@ -757,6 +765,32 @@ let[@zero_alloc] broaden_4_xs
 
 (* - functions section - *)
 
+let prepare_point ~(awr : float) ~(delta_t_k : float) (g : Reconr.pointwise_xs)
+  : prepared_point_xs
+  =
+  if delta_t_k <= 0.0 || awr <= 0.0 || Array.length g.energies_ev = 0
+  then
+    { pp_grid = g
+    ; pp_xs = [||]
+    ; pp_sc = { a = [||]; b = [||] }
+    ; pp_alpha = 0.0
+    ; pp_bypass = true
+    }
+  else (
+    let alpha = awr /. (k_boltzmann_ev_per_k *. delta_t_k) in
+    let xs = Array.map (fun e -> sqrt (alpha *. Float.max 0.0 e)) g.energies_ev in
+    let sc = precompute_seg_coeffs_1 xs g.sigma_b in
+    { pp_grid = g; pp_xs = xs; pp_sc = sc; pp_alpha = alpha; pp_bypass = false })
+;;
+
+let broaden_point_prepared (p : prepared_point_xs) (e_ev : float) : float =
+  if p.pp_bypass
+  then Reconr.eval_linear p.pp_grid e_ev
+  else
+    F.to_float
+      (broaden_point_xs_precomp p.pp_xs p.pp_grid.sigma_b p.pp_sc p.pp_alpha e_ev)
+;;
+
 let broaden_point
   ~(awr : float)
   ~(delta_t_k : float)
@@ -764,13 +798,7 @@ let broaden_point
   (e_ev : float)
   : float
   =
-  if delta_t_k <= 0.0 || awr <= 0.0 || Array.length g.energies_ev = 0
-  then Reconr.eval_linear g e_ev
-  else (
-    let alpha = awr /. (k_boltzmann_ev_per_k *. delta_t_k) in
-    let xs = Array.map (fun e -> sqrt (alpha *. Float.max 0.0 e)) g.energies_ev in
-    let sc = precompute_seg_coeffs_1 xs g.sigma_b in
-    F.to_float (broaden_point_xs_precomp xs g.sigma_b sc alpha e_ev))
+  broaden_point_prepared (prepare_point ~awr ~delta_t_k g) e_ev
 ;;
 
 let broaden_grid
@@ -852,8 +880,8 @@ let[@zero_alloc] find_first_ge_i (xs : float iarray) (n : int) (target : float#)
   lo
 ;;
 
-(** Immutable [float iarray] version of [broaden_4_xs] shared read-only across domains
-    with zero per-worker copying and [[@zero_alloc]] register accumulation. *)
+(* Immutable [float iarray] version of [broaden_4_xs] shared read-only across domains with
+   zero per-worker copying and [[@zero_alloc]] register accumulation. *)
 let[@zero_alloc] broaden_4_xs_i
   (xs : float iarray)
   (y_el : float iarray)

@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal NJOY2016 GROUPR per-temperature block parser for [Gendf]. *)
+(* Internal NJOY2016 GROUPR per-temperature block parser for [Gendf]. *)
 
 open Atome_units
 open Gendf_csr
@@ -15,30 +15,31 @@ type gendf_temp_block =
   ; awr : float
   ; temp_k : Units.kelvin Units.qty
   ; sigma0_b : Units.barn Units.qty array
-  ; energy_bounds_ev : Units.ev Units.qty array (** Descending E_0 > ... > E_G *)
+  ; energy_bounds_ev : Units.ev Units.qty array (* Descending E_0 > ... > E_G *)
   ; rx_by_mt : (int, float array) Hashtbl.t
-  (** [N_s0 * G] P0 cross section indexed by atome group *)
+      (* [N_s0 * G] P0 cross section indexed by atome group *)
   ; rx_p1_by_mt : (int, float array) Hashtbl.t
-  (** [N_s0 * G] P1 cross section when NL >= 2 *)
-  ; flux_by_mt : (int, float array) Hashtbl.t (** [N_s0 * G] scalar flux per MT *)
+      (* [N_s0 * G] P1 cross section when NL >= 2 *)
+  ; flux_by_mt : (int, float array) Hashtbl.t (* [N_s0 * G] scalar flux per MT *)
   ; p1_out_scatter : float array
-  (** [N_s0 * G] non-fission P1 out-scatter sum across all MF=6 MTs *)
+      (* [N_s0 * G] non-fission P1 out-scatter sum across all MF=6 MTs *)
   ; scatter_inf_csr : csr_scatter array
-  (** Infinite-dilution non-fission MF=6 scattering CSR per Legendre order *)
+      (* Infinite-dilution non-fission MF=6 scattering CSR per Legendre order *)
   ; fission_mat_dst : float array
-  (** [G] flux-weighted MF=6/MT=18 secondary emission spectrum (fallback if IG=0 absent) *)
+      (* [G] flux-weighted MF=6/MT=18 secondary emission spectrum (fallback if IG=0
+         absent) *)
   ; fission_chi_buckets : (int * float) list array
-  (** [G] per-dst sparse MF=6/MT=18 secondary emission buckets (empty if absent) *)
+      (* [G] per-dst sparse MF=6/MT=18 secondary emission buckets (empty if absent) *)
   ; fission_chi_ig0 : (int, float array) Hashtbl.t
-  (** iz -> [G] from MF=6/MT=18 IG=0 record *)
+      (* iz -> [G] from MF=6/MT=18 IG=0 record *)
   ; delayed_lambda_s_inv : float array option
-  (** [I_del] from MF=3/MT=455 or MF=5/MT=455 *)
+      (* [I_del] from MF=3/MT=455 or MF=5/MT=455 *)
   ; nu_delayed_by_family : (int, float array) Hashtbl.t
-  (** iz -> [I_del * G] when MF=3/MT=455 has per-family data *)
+      (* iz -> [I_del * G] when MF=3/MT=455 has per-family data *)
   ; chi_delayed_by_family : float array option
-  (** [I_del * G] normalized per family from MF=5/MT=455 *)
+      (* [I_del * G] normalized per family from MF=5/MT=455 *)
   ; chi_delayed_abundances : float array option
-  (** [I_del] family weights if MF=5/MT=455 spectra were weighted *)
+      (* [I_del] family weights if MF=5/MT=455 spectra were weighted *)
   ; legendre_max : int
   }
 
@@ -75,8 +76,8 @@ let[@zero_alloc] index_of_max_sigma0 arr =
   best
 ;;
 
-(** Read MF=1/MT=451 LIST record while skipping the first [ntw] title words, which in
-    NJOY2016 GROUPR output may hold Hollerith text or dummy floats. *)
+(* Read MF=1/MT=451 LIST record while skipping the first [ntw] title words, which in
+   NJOY2016 GROUPR output may hold Hollerith text or dummy floats. *)
 let read_mt451_list_tape ~ntw (tape : Endf_record.tape) (idx : int)
   : (Endf_record.list_rec * int, E.t) result
   =
@@ -85,13 +86,13 @@ let read_mt451_list_tape ~ntw (tape : Endf_record.tape) (idx : int)
   | Error e -> err_endf e
 ;;
 
-(** Linear index in NJOY GROUPR LIST payload: [((slot * nz_sec + iz) * nl) + il]. *)
+(* Linear index in NJOY GROUPR LIST payload: [((slot * nz_sec + iz) * nl) + il]. *)
 let[@inline] [@zero_alloc] idx_flat ~nl ~nz_sec ~il ~iz ~slot =
   (((slot * nz_sec) + iz) * nl) + il
 ;;
 
-(** Writes group [at_g] into flat [[iz * ngn + at_g]]; broadcasts to all [nz] background
-    cross sections when NJOY stored an infinite-dilution-only section ([nz_sec = 1]). *)
+(* Writes group [at_g] into flat [[iz * ngn + at_g]]; broadcasts to all [nz] background
+   cross sections when NJOY stored an infinite-dilution-only section ([nz_sec = 1]). *)
 let[@inline] [@zero_alloc] fill_iz_group ~nz ~ngn ~nz_sec arr iz_src at_g v =
   if Array.length arr >= nz * ngn && at_g >= 0 && at_g < ngn
   then
@@ -104,10 +105,10 @@ let[@inline] [@zero_alloc] fill_iz_group ~nz ~ngn ~nz_sec arr iz_src at_g v =
     then arr.((iz_src * ngn) + at_g) <- v
 ;;
 
-(** Parses one MF=1/MT=451 GENDF temperature block starting at card [start_i].
-    Optimization: reuses a single growable [list_buf] across every LIST record via
-    [read_list_tape_reuse] (avoiding per-record [float array] allocations) and compacts
-    dense scatter matrices to CSR only when [keep_scatter_if mat temp_k] selects it. *)
+(* Parses one MF=1/MT=451 GENDF temperature block starting at card [start_i].
+   Optimization: reuses a single growable [list_buf] across every LIST record via
+   [read_list_tape_reuse] (avoiding per-record [float array] allocations) and compacts
+   dense scatter matrices to CSR only when [keep_scatter_if mat temp_k] selects it. *)
 let parse_temp_block_tape
   ?(keep_scatter_if = fun _ _ -> true)
   (tape : Endf_record.tape)

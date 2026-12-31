@@ -56,12 +56,12 @@ type solution =
    so branchless CG matvec can read [p.(n) = 0.0] without branch mispredictions. *)
 type mesh =
   { n : int
-  ; nb : int array (** [n * 8] *)
-  ; nb_pad : int array (** [n * 8], vacuum faces mapped to [n] *)
-  ; vol : float array (** [n] *)
-  ; area : float array (** [n * 8] face area *)
-  ; half : float array (** [n * 8] centre-to-face distance *)
-  ; region_nodes : int array array (** node lists per region *)
+  ; nb : int array (* [n * 8] *)
+  ; nb_pad : int array (* [n * 8], vacuum faces mapped to [n] *)
+  ; vol : float array (* [n] *)
+  ; area : float array (* [n * 8] face area *)
+  ; half : float array (* [n * 8] centre-to-face distance *)
+  ; region_nodes : int array array (* node lists per region *)
   }
 
 (* - internal helpers section - *)
@@ -552,11 +552,11 @@ let[@zero_alloc] cg
 type problem =
   { nr : int
   ; ng : int
-  ; rem : float array array (** [nr][ng] *)
-  ; dif : float array array (** [nr][ng] *)
-  ; nuf : float array array (** [nr][ng] *)
-  ; chi : float array array (** [nr][ng] *)
-  ; s_ptr : int array array (** [nr][ng + 1] *)
+  ; rem : float array array (* [nr][ng] *)
+  ; dif : float array array (* [nr][ng] *)
+  ; nuf : float array array (* [nr][ng] *)
+  ; chi : float array array (* [nr][ng] *)
+  ; s_ptr : int array array (* [nr][ng + 1] *)
   ; s_src : int array array
   ; s_val : float array array
   }
@@ -664,7 +664,7 @@ let broad_problem (pr : problem) ~(w : float array array) ~nb =
 (* Workspace of the power iteration. [phi.(g)] is the node flux of group g. *)
 type state =
   { phi : float array array
-  ; fis : float array (** node production [sum_g nuf phi] *)
+  ; fis : float array (* node production [sum_g nuf phi] *)
   ; rhs : float array
   ; coef : float array
   ; diag : float array

@@ -1,10 +1,10 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** ENDF-6 fixed-format (80-column) record layer.
+(* ENDF-6 fixed-format (80-column) record layer.
 
-    Two representations coexist: legacy heap-allocated [card array] and the zero-copy
-    struct-of-arrays [tape] (raw source string plus primitive offset and MAT/MF/MT
-    arrays), paired with an allocation-free Clinger fast-path float parser ([float#]). *)
+   Two representations coexist: legacy heap-allocated [card array] and the zero-copy
+   struct-of-arrays [tape] (raw source string plus primitive offset and MAT/MF/MT arrays),
+   paired with an allocation-free Clinger fast-path float parser ([float#]). *)
 
 open Atome_units
 module E = Atome_error.Endf_record
@@ -76,9 +76,9 @@ let[@cold] err_invalid_nuclide err : ('a, E.t) result = Error (E.Invalid_nuclide
 
 (* - functions section - *)
 
-(** Reference ENDF/Fortran float parser: normalizes the exponent marker ([D] and the
-    implicit [+]/[-] exponent of [1.234567+5]) and defers to [float_of_string]. It is the
-    fallback of [parse_endf_float] and the oracle of its property test. *)
+(* Reference ENDF/Fortran float parser: normalizes the exponent marker ([D] and the
+   implicit [+]/[-] exponent of [1.234567+5]) and defers to [float_of_string]. It is the
+   fallback of [parse_endf_float] and the oracle of its property test. *)
 let parse_endf_float_reference (raw : string) : (float, E.t) result =
   let s = String.trim raw in
   if s = ""
@@ -111,8 +111,8 @@ let parse_endf_float_reference (raw : string) : (float, E.t) result =
 
 module F = Stdlib_upstream_compatible.Float_u
 
-(** Exact powers of ten [1e0 .. 1e22], every one representable in binary64. An immutable
-    array, so the portable kernels below may read it from any domain. *)
+(* Exact powers of ten [1e0 .. 1e22], every one representable in binary64. An immutable
+   array, so the portable kernels below may read it from any domain. *)
 let pow10_exact : float iarray =
   [: 1e0
    ; 1e1
@@ -142,8 +142,8 @@ let pow10_exact : float iarray =
 
 let[@inline] is_digit c = c >= '0' && c <= '9'
 
-(** Inclusive bounds [#(a, b)] of the span of [s] between leading and trailing blanks
-    (spaces); [a > b] when [s] is blank. Returned as an unboxed pair. *)
+(* Inclusive bounds [#(a, b)] of the span of [s] between leading and trailing blanks
+   (spaces); [a > b] when [s] is blank. Returned as an unboxed pair. *)
 let[@zero_alloc] blank_trimmed_bounds (s : string) : #(int * int) =
   let n = String.length s in
   let mutable a = 0 in
@@ -157,14 +157,14 @@ let[@zero_alloc] blank_trimmed_bounds (s : string) : #(int * int) =
   #(a, b)
 ;;
 
-(** Allocation-free parse of the well-formed ENDF float [s.[a .. b]] (inclusive bounds,
-    surrounding blanks already removed): optional sign, digits with at most one ['.'], and
-    an optional exponent written [e]/[E]/[d]/[D] or as a bare sign ([1.234567+5]). Returns
-    an unboxed [nan] unless the mantissa has at most 15 significant digits and the decimal
-    exponent lies in [[-22, 22]]: then [m * 10^e] (or [m / 10^-e]) is one correctly
-    rounded IEEE operation on exact operands (Clinger's fast path), so the value equals
-    [float_of_string]'s. Any other input returns [nan] and is left to
-    [parse_endf_float_reference]. Checked [@zero_alloc] by the OxCaml compiler. *)
+(* Allocation-free parse of the well-formed ENDF float [s.[a .. b]] (inclusive bounds,
+   surrounding blanks already removed): optional sign, digits with at most one ['.'], and
+   an optional exponent written [e]/[E]/[d]/[D] or as a bare sign ([1.234567+5]). Returns
+   an unboxed [nan] unless the mantissa has at most 15 significant digits and the decimal
+   exponent lies in [[-22, 22]]: then [m * 10^e] (or [m / 10^-e]) is one correctly rounded
+   IEEE operation on exact operands (Clinger's fast path), so the value equals
+   [float_of_string]'s. Any other input returns [nan] and is left to
+   [parse_endf_float_reference]. Checked [@zero_alloc] by the OxCaml compiler. *)
 let[@zero_alloc] fast_endf_float (s : string) (a : int) (b : int) : float# =
   let mutable k = a in
   let neg = s.[a] = '-' in
@@ -226,9 +226,9 @@ let[@zero_alloc] fast_endf_float (s : string) (a : int) (b : int) : float# =
       if neg then F.neg v else v))
 ;;
 
-(** Parses one ENDF float field (blank fields read as [0.0]). Well-formed fields take the
-    allocation-free [fast_endf_float] path; everything else, including every error, is
-    handled by [parse_endf_float_reference], so results and messages are unchanged. *)
+(* Parses one ENDF float field (blank fields read as [0.0]). Well-formed fields take the
+   allocation-free [fast_endf_float] path; everything else, including every error, is
+   handled by [parse_endf_float_reference], so results and messages are unchanged. *)
 let parse_endf_float (raw : string) : (float, E.t) result =
   let #(a, b) = blank_trimmed_bounds raw in
   if a > b
@@ -238,10 +238,10 @@ let parse_endf_float (raw : string) : (float, E.t) result =
     if F.is_nan v then parse_endf_float_reference raw else Ok (F.to_float v))
 ;;
 
-(** Stores the value of the ENDF float field [raw] into [dst.(k)] when it takes the fast
-    path (blank, or accepted by [fast_endf_float]) and returns [true]; returns [false],
-    leaving [dst] untouched, for the inputs [parse_endf_float_reference] must handle.
-    Checked [@zero_alloc]: the unboxed value goes straight into the flat float array. *)
+(* Stores the value of the ENDF float field [raw] into [dst.(k)] when it takes the fast
+   path (blank, or accepted by [fast_endf_float]) and returns [true]; returns [false],
+   leaving [dst] untouched, for the inputs [parse_endf_float_reference] must handle.
+   Checked [@zero_alloc]: the unboxed value goes straight into the flat float array. *)
 let[@zero_alloc] store_endf_float_fast (raw : string) (dst : float array) (k : int) : bool
   =
   let #(a, b) = blank_trimmed_bounds raw in
@@ -258,8 +258,8 @@ let[@zero_alloc] store_endf_float_fast (raw : string) (dst : float array) (k : i
       true))
 ;;
 
-(** [parse_endf_float raw] written to [dst.(k)]: [None] on success, [Some err] with the
-    reference parser's error otherwise. Allocation-free on the fast path. *)
+(* [parse_endf_float raw] written to [dst.(k)]: [None] on success, [Some err] with the
+   reference parser's error otherwise. Allocation-free on the fast path. *)
 let parse_endf_float_into (raw : string) (dst : float array) (k : int) : E.t option =
   if store_endf_float_fast raw dst k
   then None
@@ -309,13 +309,13 @@ let parse_card line : (card, E.t) result =
 
 let is_trim_space c = c = ' ' || c = '\012' || c = '\n' || c = '\r' || c = '\t'
 
-(** Sentinel returned by [fast_int_field] for fields it leaves to [parse_endf_int] (no
-    accepted field reaches it: at most 9 digits). *)
+(* Sentinel returned by [fast_int_field] for fields it leaves to [parse_endf_int] (no
+   accepted field reaches it: at most 9 digits). *)
 let int_field_defer = min_int
 
-(** Allocation-free [parse_endf_int] for a field [text.[pos .. pos + w - 1]] made of
-    blanks around an optional sign and decimal digits; [int_field_defer] defers to
-    [parse_endf_int]. Checked [@zero_alloc]. *)
+(* Allocation-free [parse_endf_int] for a field [text.[pos .. pos + w - 1]] made of blanks
+   around an optional sign and decimal digits; [int_field_defer] defers to
+   [parse_endf_int]. Checked [@zero_alloc]. *)
 let[@zero_alloc] fast_int_field (text : string) (pos : int) (w : int) : int =
   let stop = pos + w in
   let mutable k = pos in
@@ -340,8 +340,8 @@ let[@zero_alloc] fast_int_field (text : string) (pos : int) (w : int) : int =
     if nd = 0 || nd > 9 || k <> stop then int_field_defer else if neg then -v else v)
 ;;
 
-(** [parse_card] of the line [text.[a .. b - 1]] without copying the line: fields are
-    sliced straight from [text] (blank-padded past the line end, like [pad_card_line]). *)
+(* [parse_card] of the line [text.[a .. b - 1]] without copying the line: fields are
+   sliced straight from [text] (blank-padded past the line end, like [pad_card_line]). *)
 let parse_card_in (text : string) (a : int) (b : int) : (card, E.t) result =
   let b' = if b > a && text.[b - 1] = '\r' then b - 1 else b in
   let len = b' - a in
@@ -378,11 +378,11 @@ let parse_card_in (text : string) (a : int) (b : int) : (card, E.t) result =
         err_malformed_mat_mf_mt_sub text a b e))
 ;;
 
-(** Splits [text] into ENDF cards, skipping blank lines. Lines are scanned in place (no
-    intermediate line list), with the same cards and first error as parsing each line of
-    [String.split_on_char '\n' text] through [parse_card]. Cards accumulate in a young
-    list, which is cheaper than storing young cards into a preallocated (major-heap) array
-    behind the write barrier. *)
+(* Splits [text] into ENDF cards, skipping blank lines. Lines are scanned in place (no
+   intermediate line list), with the same cards and first error as parsing each line of
+   [String.split_on_char '\n' text] through [parse_card]. Cards accumulate in a young
+   list, which is cheaper than storing young cards into a preallocated (major-heap) array
+   behind the write barrier. *)
 let read_cards (text : string) : (card array, E.t) result =
   let n = String.length text in
   let mutable acc = [] in
@@ -455,7 +455,7 @@ let za_liso_to_nuclide_id ~za ~liso =
 
 let tape_length (t : tape) = Array.length t.line_start
 
-(** Allocation-free count of non-blank lines in [text]. Checked [@zero_alloc]. *)
+(* Allocation-free count of non-blank lines in [text]. Checked [@zero_alloc]. *)
 let[@zero_alloc] count_non_blank_lines (text : string) : int =
   let n = String.length text in
   let mutable count = 0 in
@@ -481,8 +481,8 @@ let[@zero_alloc] count_non_blank_lines (text : string) : int =
   count
 ;;
 
-(** Allocation-free fast parse of ENDF float field [col] ([0 .. 5]) on line
-    [text.[a .. b - 1]]; returns unboxed [nan] when the reference parser is needed. *)
+(* Allocation-free fast parse of ENDF float field [col] ([0 .. 5]) on line
+   [text.[a .. b - 1]]; returns unboxed [nan] when the reference parser is needed. *)
 let[@zero_alloc] parse_float_field_fast (text : string) (a : int) (b : int) (col : int)
   : float#
   =
@@ -506,8 +506,8 @@ let[@zero_alloc] parse_float_field_fast (text : string) (a : int) (b : int) (col
     if lo > hi then F.of_float 0.0 else fast_endf_float text lo hi)
 ;;
 
-(** Allocation-free fast parse of ENDF integer field [col] ([0 .. 5]) on line
-    [text.[a .. b - 1]]; returns [int_field_defer] when [parse_endf_int] is needed. *)
+(* Allocation-free fast parse of ENDF integer field [col] ([0 .. 5]) on line
+   [text.[a .. b - 1]]; returns [int_field_defer] when [parse_endf_int] is needed. *)
 let[@zero_alloc] parse_int_field_fast (text : string) (a : int) (b : int) (col : int)
   : int
   =
@@ -562,9 +562,9 @@ let parse_int_field_slow (text : string) (a : int) (b : int) (col : int)
   parse_endf_int (field_slice text a b col)
 ;;
 
-(** Parses an entire ENDF tape into the struct-of-arrays [tape] without slicing cards or
-    allocating field strings. Two-pass: counts non-blank lines via [@zero_alloc] scan,
-    then populates flat byte offsets and MAT/MF/MT tags in place. *)
+(* Parses an entire ENDF tape into the struct-of-arrays [tape] without slicing cards or
+   allocating field strings. Two-pass: counts non-blank lines via [@zero_alloc] scan, then
+   populates flat byte offsets and MAT/MF/MT tags in place. *)
 let read_tape (text : string) : (tape, E.t) result =
   let n = String.length text in
   let n_cards = count_non_blank_lines text in
@@ -688,9 +688,9 @@ let tape_of_cards (cards : card array) : tape =
   { text = Buffer.contents buf; line_start; line_end; mat; mf; mt }
 ;;
 
-(** Parses one ENDF CONT header directly from [tape] line [idx]. Uses zero-alloc fast
-    paths for standard 11-column float/int fields and falls back per-field only on rare
-    Fortran/edge formatting. *)
+(* Parses one ENDF CONT header directly from [tape] line [idx]. Uses zero-alloc fast paths
+   for standard 11-column float/int fields and falls back per-field only on rare
+   Fortran/edge formatting. *)
 let parse_cont_tape (t : tape) (idx : int) : (cont, E.t) result =
   let text = t.text in
   (* -------------------------------- UNSAFE -------------------------------- *)
@@ -744,8 +744,8 @@ let parse_cont_tape (t : tape) (idx : int) : (cont, E.t) result =
     | _, _, _, _, _, Error e -> Error e)
 ;;
 
-(** Shared LIST body parser: reads [n1] floats from [n_cards] cards starting at [idx + 1]
-    into [dst.(0 .. n1 - 1)], zeroing [k < skip_first] (e.g. Hollerith title words). *)
+(* Shared LIST body parser: reads [n1] floats from [n_cards] cards starting at [idx + 1]
+   into [dst.(0 .. n1 - 1)], zeroing [k < skip_first] (e.g. Hollerith title words). *)
 let read_list_tape_into
   ~skip_first
   ~dst
@@ -790,9 +790,9 @@ let read_list_tape_into
   err
 ;;
 
-(** Reads an ENDF LIST record directly into reusable caller scratch array [buf], growing
-    geometrically if [n1 > Array.length buf]. Avoids allocating per-card [float] arrays on
-    large GENDF tapes; returns [(head, dst, len, next_idx)]. *)
+(* Reads an ENDF LIST record directly into reusable caller scratch array [buf], growing
+   geometrically if [n1 > Array.length buf]. Avoids allocating per-card [float] arrays on
+   large GENDF tapes; returns [(head, dst, len, next_idx)]. *)
 let read_list_tape_reuse ?(skip_first = 0) ~(buf : float array) (t : tape) (idx : int)
   : (cont * float array * int * int, E.t) result
   =
@@ -821,8 +821,8 @@ let read_list_tape_reuse ?(skip_first = 0) ~(buf : float array) (t : tape) (idx 
           | None -> Ok (head, dst, n1, idx + 1 + n_cards))))
 ;;
 
-(** Allocates a fresh [list_rec] from [tape] starting at [idx]. Prefer
-    [read_list_tape_reuse] inside inner loops over large tapes. *)
+(* Allocates a fresh [list_rec] from [tape] starting at [idx]. Prefer
+   [read_list_tape_reuse] inside inner loops over large tapes. *)
 let read_list_tape ?(skip_first = 0) (t : tape) (idx : int) : (list_rec * int, E.t) result
   =
   let n_cards_total = Array.length t.line_start in

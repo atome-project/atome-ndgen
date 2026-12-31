@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal pipeline build-configuration types, ANSI/ANS-5.1 decay-heat defaults, and
-    JSON configuration loader for [Pipeline]. *)
+(* Internal pipeline build-configuration types, ANSI/ANS-5.1 decay-heat defaults, and JSON
+   configuration loader for [Pipeline]. *)
 
 open Atome_units
 open Types
@@ -47,7 +47,7 @@ type build_config =
   ; mf8_mt459_files : string list
   ; sf_yield_files : string list
   ; errorr_files : string list
-  (** NJOY ERRORR output tapes (schema 2.0.0 covariances), any order *)
+      (* NJOY ERRORR output tapes (schema 2.0.0 covariances), any order *)
   ; sph_json : string option
   ; sph_openmc : openmc_sph_config option
   ; pin_recon_json : string option
@@ -69,10 +69,10 @@ type build_config =
 
 (* - constants section - *)
 
-(** Standard 23-group ANSI/ANS-5.1 U-235 decay heat constants (NUREG/CR-4356 /
-    ANS-5.1-1979): lambda_h [s^-1] and normalized energy-yield fractions alpha_[{H,j}] =
-    (alpha_j^ANS / lambda_[{H,j}]) / sum_m (alpha_m^ANS / lambda_[{H,m}]), satisfying
-    sum_j alpha_[{H,j}] = 1.0 (ATOME-SPEC-01 Sec. 2.5). *)
+(* Standard 23-group ANSI/ANS-5.1 U-235 decay heat constants (NUREG/CR-4356 /
+   ANS-5.1-1979): lambda_h [s^-1] and normalized energy-yield fractions alpha_[{H,j}] =
+   (alpha_j^ANS / lambda_[{H,j}]) / sum_m (alpha_m^ANS / lambda_[{H,m}]), satisfying sum_j
+   alpha_[{H,j}] = 1.0 (ATOME-SPEC-01 Sec. 2.5). *)
 let ans51_lambda_h_s_inv =
   [| 2.2138e+1
    ; 5.1587e-1
@@ -136,8 +136,8 @@ let default_ans51_decay_heat =
   { alpha_h = ans51_alpha_h; lambda_h_s_inv = ans51_lambda_h_s_inv }
 ;;
 
-(** JEFF-3.3 8-group delayed neutron decay constants [s^-1] used when GENDF tapes omit
-    per-family MT=455 lambdas. *)
+(* JEFF-3.3 8-group delayed neutron decay constants [s^-1] used when GENDF tapes omit
+   per-family MT=455 lambdas. *)
 
 (* - functions section - *)
 
@@ -160,8 +160,7 @@ let parse_rx_id = function
   | _ -> Error Atome_error.Pipeline.Invalid_transmutation_rx_type
 ;;
 
-(** Parses a JSON build configuration, resolving relative paths against the JSON
-    directory. *)
+(* Parses a JSON build configuration, resolving relative paths against the JSON directory. *)
 let load_build_config_json ?(log = Atome_log.noop) path
   : (build_config, Atome_error.App.t) result
   =

@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal escape-XS and bundle validation error definitions re-exported by
-    [Atome_error]. *)
+(* Internal escape-XS and bundle validation error definitions re-exported by
+   [Atome_error]. *)
 
 open Error_endf
 

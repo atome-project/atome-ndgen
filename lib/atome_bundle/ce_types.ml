@@ -72,7 +72,7 @@ type ce_meta =
   ; union_energy_grid_ev : Units.ev Units.qty array
   }
 
-(** Continuous-energy bound-kernel thermal scattering S(alpha, beta) table (MF=7). *)
+(* Continuous-energy bound-kernel thermal scattering S(alpha, beta) table (MF=7). *)
 type ce_thermal_scattering =
   { name : string
   ; bound_zai : int

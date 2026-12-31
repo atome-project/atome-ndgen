@@ -1,17 +1,17 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Multigroup relative covariances (bundle schema 2.0.0) from NJOY ERRORR tapes.
+(* Multigroup relative covariances (bundle schema 2.0.0) from NJOY ERRORR tapes.
 
-    Per nuclide, the reactions kept are, in matrix order: elastic (2), inelastic (4),
-    (n,2n) (16), fission (18), capture (102), then nubar (452 when present, else prompt
-    nubar 456), then the prompt fission spectrum ([Errorr.chi_mt] = 1018, from MF35/MT18).
-    A reaction is present when its diagonal block is on a tape; every other reaction is
-    dropped (and reported). The matrix [C] of order [N = R * G] (index [r * G + g], group
-    0 = highest energy) is assembled from the diagonal blocks and the cross blocks between
-    kept reactions (an ERRORR block of MT1 > MT also fills its mirror), symmetrized
-    ([(C + C^T) / 2]), projected on the PSD cone by clipping the negative eigenvalues, and
-    factored by a lower-triangular [L] with [L L^T = C_clip]. The low-level linear algebra
-    (eigendecomposition, PSD clip, Cholesky/LQ factoring) lives in [Covariance_numeric]. *)
+   Per nuclide, the reactions kept are, in matrix order: elastic (2), inelastic (4),
+   (n,2n) (16), fission (18), capture (102), then nubar (452 when present, else prompt
+   nubar 456), then the prompt fission spectrum ([Errorr.chi_mt] = 1018, from MF35/MT18).
+   A reaction is present when its diagonal block is on a tape; every other reaction is
+   dropped (and reported). The matrix [C] of order [N = R * G] (index [r * G + g], group 0
+   = highest energy) is assembled from the diagonal blocks and the cross blocks between
+   kept reactions (an ERRORR block of MT1 > MT also fills its mirror), symmetrized
+   ([(C + C^T) / 2]), projected on the PSD cone by clipping the negative eigenvalues, and
+   factored by a lower-triangular [L] with [L L^T = C_clip]. The low-level linear algebra
+   (eigendecomposition, PSD clip, Cholesky/LQ factoring) lives in [Covariance_numeric]. *)
 
 open Atome_units
 open Atome_endf
@@ -26,25 +26,25 @@ include Covariance_numeric
 
 (* - constants section - *)
 
-(** Canonical reaction MTs assembled before nubar (452/456) and chi (1018): elastic (2),
-    inelastic (4), (n,2n) (16), fission (18), capture (102). *)
+(* Canonical reaction MTs assembled before nubar (452/456) and chi (1018): elastic (2),
+   inelastic (4), (n,2n) (16), fission (18), capture (102). *)
 let primary_reactions = [ 2; 4; 16; 18; 102 ]
 
 (* - types section - *)
 
 type nuclide_report =
   { cov : nuclide_covariance
-  ; dropped : int list (** present reactions not kept *)
+  ; dropped : int list (* present reactions not kept *)
   ; n_negative : int
   ; min_eigenvalue : float
-  ; factor_cholesky : bool (** [false]: QR fallback, see [factor_of_clip] *)
+  ; factor_cholesky : bool (* [false]: QR fallback, see [factor_of_clip] *)
   ; zero_pivots : int
   ; llt_max_abs_err : float
   }
 
 (* - internal helpers section - *)
 
-(** Matrix order of the present reactions (see the module documentation). *)
+(* Matrix order of the present reactions (see the module documentation). *)
 let reaction_order (present : int list) =
   let has mt = List.mem mt present in
   List.filter has primary_reactions
@@ -54,9 +54,9 @@ let reaction_order (present : int list) =
 
 let int_list_to_string l = "[" ^ String.concat "; " (List.map string_of_int l) ^ "]"
 
-(** Logs one ERRORR parser note: individually skipped other-material partners and unused
-    sections are routine (their count is logged at info per tape); an MF35 partner that is
-    not the MT18 fission spectrum is worth an info line of its own. *)
+(* Logs one ERRORR parser note: individually skipped other-material partners and unused
+   sections are routine (their count is logged at info per tape); an MF35 partner that is
+   not the MT18 fission spectrum is worth an info line of its own. *)
 let log_tape_warning ~log ~path (w : Errorr.warning) =
   match w with
   | Skipped_partner { mat; mf; mt; mat1; mt1; reason = Other_material } ->
@@ -275,8 +275,8 @@ let factor_prepared (p : prepared_nuclide)
         }
 ;;
 
-(** The covariance of nuclide [zai] from its ERRORR tapes [(path, tape)]: [Ok None] when
-    no kept reaction is present. [energy_bounds_ev] are the bundle bounds (descending). *)
+(* The covariance of nuclide [zai] from its ERRORR tapes [(path, tape)]: [Ok None] when no
+   kept reaction is present. [energy_bounds_ev] are the bundle bounds (descending). *)
 let assemble_nuclide ~zai ~(energy_bounds_ev : float array) tapes =
   match prepare_nuclide ~zai ~energy_bounds_ev tapes with
   | Error _ as e -> e
@@ -287,11 +287,11 @@ let assemble_nuclide ~zai ~(energy_bounds_ev : float array) tapes =
      | Ok rep -> Ok (Some rep, dropped))
 ;;
 
-(** Covariances of the bundle nuclides [nuclide_zais] from parsed ERRORR tapes
-    [(path, tape)], in ascending ZAI. The ZAI of a tape is its ZA with the LISO that
-    [mat_liso] (MAT -> LISO, as for the GENDF tapes) gives its MAT, 0 by default. Skipped
-    blocks, dropped reactions and the clip / factor statistics go to [log] as structured
-    entries (warn when the PSD clip changed the matrix or no covariance is written). *)
+(* Covariances of the bundle nuclides [nuclide_zais] from parsed ERRORR tapes
+   [(path, tape)], in ascending ZAI. The ZAI of a tape is its ZA with the LISO that
+   [mat_liso] (MAT -> LISO, as for the GENDF tapes) gives its MAT, 0 by default. Skipped
+   blocks, dropped reactions and the clip / factor statistics go to [log] as structured
+   entries (warn when the PSD clip changed the matrix or no covariance is written). *)
 let covariances_of_tapes
   ?(log = Atome_log.noop)
   ~(energy_bounds_ev : float array)
@@ -410,9 +410,9 @@ let covariances_of_tapes
        loop 0 [] prepared)
 ;;
 
-(** [covariances_of_tapes] of the ERRORR tapes at [paths] (parse errors name the file).
-    Independent ERRORR tapes are parsed in parallel across OxCaml domains and replayed in
-    deterministic input order. *)
+(* [covariances_of_tapes] of the ERRORR tapes at [paths] (parse errors name the file).
+   Independent ERRORR tapes are parsed in parallel across OxCaml domains and replayed in
+   deterministic input order. *)
 let covariances_of_files
   ?log
   ~energy_bounds_ev
@@ -434,9 +434,9 @@ let covariances_of_files
   | Ok tapes -> covariances_of_tapes ?log ~energy_bounds_ev ~nuclide_zais ?mat_liso tapes
 ;;
 
-(** Attaches [/uq/covariances] (and compatible [pin_form_factors] when [base] carries
-    none) from [cov_source] onto [base], upgrading the bundle to Schema 2.0.0 without
-    modifying any cross-section, branch, or SPH dataset of [base]. *)
+(* Attaches [/uq/covariances] (and compatible [pin_form_factors] when [base] carries none)
+   from [cov_source] onto [base], upgrading the bundle to Schema 2.0.0 without modifying
+   any cross-section, branch, or SPH dataset of [base]. *)
 let attach_covariances ~(base : Types.bundle) ~(cov_source : Types.bundle)
   : (Types.bundle, Atome_error.Covariance.t) result
   =

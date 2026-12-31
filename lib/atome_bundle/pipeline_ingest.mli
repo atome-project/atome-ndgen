@@ -49,6 +49,62 @@ val empty_diag_csr : int -> csr_matrix
 (** True iff reaction [rx_name] has any strictly positive cross section across [g] groups. *)
 val has_positive_xs : Gendf.gendf_nuclide -> int -> string -> bool
 
+(** True iff [gn] has any positive fission spectrum, cross section, or prompt nubar. *)
+val is_fissile_gnuc : Gendf.gendf_nuclide -> int -> bool
+
+(** Returns the first non-empty delayed-neutron decay-constant array in [gnucs], or
+    [jeff_default_delayed_lambda] (calling [on_default] if provided). *)
+val resolve_delayed_lambda
+  :  ?on_default:(unit -> unit)
+  -> Gendf.gendf_nuclide list
+  -> Units.s_inv Units.qty array
+
+(** Returns the first length-[g] MT=259 [1/v] array in [gnucs], or the geometric-midpoint
+    fallback computed from [energy_bounds_ev] (calling [on_fallback] if provided). *)
+val resolve_base_inv_vel
+  :  ?on_fallback:(unit -> unit)
+  -> energy_bounds_ev:float array
+  -> g:int
+  -> Gendf.gendf_nuclide list
+  -> float array
+
+(** Expands a Dancoff array of length [n_reg * g] or [n_reg] to [n_reg * g], otherwise
+    fills with [fallback] (calling [on_mismatch] if provided). *)
+val expand_dancoff
+  :  ?on_mismatch:(got:int -> expected:int -> unit)
+  -> fallback:float
+  -> n_reg:int
+  -> g:int
+  -> float array
+  -> float array
+
+(** Looks up [zai] in [d_tbl] and projects its decay data into bundle form, treating
+    absent entries as stable (calling [on_missing] if provided). *)
+val resolve_decay_branching
+  :  ?on_missing:(unit -> unit)
+  -> (int, Mf8_mt457.decay_data) Hashtbl.t
+  -> int
+  -> Units.s_inv Units.qty * Units.s_inv Units.qty * decay_branching
+
+(** Expands or replicates [chi_prompt] into an [i_del * g] delayed-spectrum array. *)
+val expand_chi_delayed
+  :  ?on_fallback:(got:int -> expected:int -> unit)
+  -> is_fiss:bool
+  -> i_del:int
+  -> g:int
+  -> Gendf.gendf_nuclide
+  -> float array
+
+(** Returns per-family [nu_delayed] when present, else splits total uniformly over [i_del]
+    families (calling [on_fallback] when non-zero total is split). *)
+val expand_nu_delayed
+  :  ?on_fallback:(unit -> unit)
+  -> is_fiss:bool
+  -> i_del:int
+  -> g:int
+  -> Gendf.gendf_nuclide
+  -> float array
+
 (** Portable worker entrypoint invoked from [Par.map_with_main]. *)
 val run_ingest_task
   :  mat_liso:(int * int) list

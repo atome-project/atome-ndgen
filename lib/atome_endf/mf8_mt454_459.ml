@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** ENDF-6 MF=8/MT=454 (independent) and MT=459 (cumulative) fission product yields. *)
+(* ENDF-6 MF=8/MT=454 (independent) and MT=459 (cumulative) fission product yields. *)
 
 open Atome_units
 module F = Stdlib_upstream_compatible.Float_u
@@ -13,7 +13,7 @@ type yield_table =
   ; mt : int
   ; incident_energies_ev : float array
   ; product_zais : int array
-  ; yields : float array (** flat [N_E * K_y] *)
+  ; yields : float array (* flat [N_E * K_y] *)
   }
 
 (* - internal helpers section - *)
@@ -24,8 +24,8 @@ let[@cold] err_invalid_le_plus_1 ~le_plus_1 ~mt : ('a, E.t) result =
   Error (E.Invalid_le_plus_1 { le_plus_1; mt })
 ;;
 
-(** Scans an ENDF [tape] for all MF=8/[target_mt] fission product yield sections, building
-    one dense [(N_E * K_y)] yield table per nuclide on the union product grid. *)
+(* Scans an ENDF [tape] for all MF=8/[target_mt] fission product yield sections, building
+   one dense [(N_E * K_y)] yield table per nuclide on the union product grid. *)
 let parse_tape ~target_mt (tape : Endf_record.tape) : (yield_table list, E.t) result =
   let n = Endf_record.tape_length tape in
   let mat_liso = Endf_record.collect_mat_liso_tape tape in
@@ -182,10 +182,10 @@ let parse_file ~target_mt path =
   parse_string ~target_mt (Endf_record.read_file_string path)
 ;;
 
-(** Merges optional independent ([MT=454]), cumulative ([MT=459]), and spontaneous fission
-    yield tables onto a common sorted product-ZAI grid. Optimization: builds per-table
-    [product_zais -> column] hash tables and hoists the incident-energy match out of the
-    inner [ip] loop so merging runs in [O(N_E * K_y)]. *)
+(* Merges optional independent ([MT=454]), cumulative ([MT=459]), and spontaneous fission
+   yield tables onto a common sorted product-ZAI grid. Optimization: builds per-table
+   [product_zais -> column] hash tables and hoists the incident-energy match out of the
+   inner [ip] loop so merging runs in [O(N_E * K_y)]. *)
 let merge_indep_cum
   ~(indep : yield_table option)
   ~(cum : yield_table option)

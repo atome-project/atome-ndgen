@@ -4,13 +4,13 @@ open Atome_error.External_decks
 
 (* - constants section - *)
 
-(** GROUPR Card 8c / ERRORR Card 13 for [iwt=4]: thermal break and temperature, fission
-    break and temperature [eV]. *)
+(* GROUPR Card 8c / ERRORR Card 13 for [iwt=4]: thermal break and temperature, fission
+   break and temperature [eV]. *)
 let iwt4_weight_card = " 0.10 0.0253 8.2085e5 1.40e6 /\n"
 
-(** ERRORR covariance files and the output tape unit of each: [33] (MF33 cross sections)
-    on tape31, [31] (MF31 nubar, written as MF33/MT452..456) on tape32, [35] (MF35/MT18
-    prompt fission spectrum) on tape33. *)
+(* ERRORR covariance files and the output tape unit of each: [33] (MF33 cross sections) on
+   tape31, [31] (MF31 nubar, written as MF33/MT452..456) on tape32, [35] (MF35/MT18 prompt
+   fission spectrum) on tape33. *)
 let errorr_mfcov_tapes = [ 33, 31; 31, 32; 35, 33 ]
 
 (* - internal helpers section - *)
@@ -31,9 +31,9 @@ let write_file path s =
   Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc s)
 ;;
 
-(** Ascending group bounds as one NJOY list-directed card, five per line, with the closing
-    [/] on the line of the last value: a [/] alone on the next line would end the next
-    list-directed read (the weight-function card) before it reads anything. *)
+(* Ascending group bounds as one NJOY list-directed card, five per line, with the closing
+   [/] on the line of the last value: a [/] alone on the next line would end the next
+   list-directed read (the weight-function card) before it reads anything. *)
 let add_bounds_card buf (eb_asc : float array) =
   let last = Array.length eb_asc - 1 in
   Array.iteri
@@ -46,29 +46,29 @@ let add_bounds_card buf (eb_asc : float array) =
     eb_asc
 ;;
 
-(** PURR cards 1-2 (temperatures and sigma0 follow, as for UNRESR). PURR builds the
-    unresolved-range self-shielding (MF2/MT152 Bondarenko factors, read by GROUPR) from
-    sampled resonance ladders, the probability-table method the OpenMC library was made
-    with. UNRESR's analytic averages raised the U-238 capture factor about twice as fast
-    with temperature as OpenMC's tables (and above 1 from 1200 K at [sigma0 = 100 b]),
-    which made the Superphénix Doppler constant 2.8 points too strong. 20 bins and 64
-    ladders; NJOY's fixed seed keeps the tapes reproducible. *)
+(* PURR cards 1-2 (temperatures and sigma0 follow, as for UNRESR). PURR builds the
+   unresolved-range self-shielding (MF2/MT152 Bondarenko factors, read by GROUPR) from
+   sampled resonance ladders, the probability-table method the OpenMC library was made
+   with. UNRESR's analytic averages raised the U-238 capture factor about twice as fast
+   with temperature as OpenMC's tables (and above 1 from 1200 K at [sigma0 = 100 b]),
+   which made the Superphénix Doppler constant 2.8 points too strong. 20 bins and 64
+   ladders; NJOY's fixed seed keeps the tapes reproducible. *)
 let add_purr_cards buf ~mat ~nt ~nsigz =
   Buffer.add_string buf "purr\n -21 -23 -24 /\n";
   Buffer.add_string buf (Printf.sprintf " %d %d %d 20 64 0 0 /\n " mat nt nsigz)
 ;;
 
-(** Single-nuclide NJOY2016 GROUPR flux-calculator parameters [(fehi_ev, sigpot_b)]
-    ([iwt = -4], Card 8a) for major JEFF-3.3 resonant actinides whose resolved resonance
-    range extends well above [fehi_ev]:
-    - U-238 (RRR up to 20 keV): [fehi = 4000 eV], [sigpot = 11.2 b]
-    - Pu-239 (RRR up to 2.5–4.5 keV): [fehi = 2000 eV], [sigpot = 10.3 b]
-    - Pu-240 (RRR up to 5.7 keV): [fehi = 2000 eV], [sigpot = 10.6 b]
-    - U-235 (RRR up to 2.25 keV): [fehi = 2000 eV], [sigpot = 11.5 b] All other nuclides
-      (minor actinides with lower RRR ceilings, structural, coolant, absorber) keep
-      [iwt = 4]. Uses [ninwt = 0, jsigz = 1] so NJOY solves the exact 1D slowing-down
-      integral simultaneously for every [sigma0] knot with zero mixture dependence, and
-      [nflmax = 200000] so the fine mesh never truncates before [fehi]. *)
+(* Single-nuclide NJOY2016 GROUPR flux-calculator parameters [(fehi_ev, sigpot_b)]
+   ([iwt = -4], Card 8a) for major JEFF-3.3 resonant actinides whose resolved resonance
+   range extends well above [fehi_ev]:
+   - U-238 (RRR up to 20 keV): [fehi = 4000 eV], [sigpot = 11.2 b]
+   - Pu-239 (RRR up to 2.5–4.5 keV): [fehi = 2000 eV], [sigpot = 10.3 b]
+   - Pu-240 (RRR up to 5.7 keV): [fehi = 2000 eV], [sigpot = 10.6 b]
+   - U-235 (RRR up to 2.25 keV): [fehi = 2000 eV], [sigpot = 11.5 b] All other nuclides
+     (minor actinides with lower RRR ceilings, structural, coolant, absorber) keep
+     [iwt = 4]. Uses [ninwt = 0, jsigz = 1] so NJOY solves the exact 1D slowing-down
+     integral simultaneously for every [sigma0] knot with zero mixture dependence, and
+     [nflmax = 200000] so the fine mesh never truncates before [fehi]. *)
 let flux_calc_params_for_za za =
   match za with
   | 92238 -> Some (4000.0, 11.2)
@@ -94,8 +94,8 @@ let add_groupr_weight_cards buf ~za =
   Buffer.add_string buf iwt4_weight_card
 ;;
 
-(** The [moder] .. [groupr] part shared by custom-group ([ign=1]) and ECCO-1968 ([ign=20])
-    NJOY2016 decks (everything but [stop]). *)
+(* The [moder] .. [groupr] part shared by custom-group ([ign=1]) and ECCO-1968 ([ign=20])
+   NJOY2016 decks (everything but [stop]). *)
 let groupr_deck_buffer
   ~za
   ~mat
@@ -190,14 +190,14 @@ let groupr_deck_buffer
 
 (* - functions section - *)
 
-(** Emits a standards-compliant NJOY2016 input deck
-    (`moder`/`reconr`/`broadr`/`purr`/`groupr`/`stop`) with ascending custom group bounds
-    `ign=1` matching `energy_bounds_ev`. Uses `iwt=-4` (single-nuclide flux calculator,
-    Card 8a + Card 8c) for major resonant actinides (`U-235/238`, `Pu-239/240`) and
-    `iwt=4` (Maxwellian + 1/E + fission, Card 8c) for all other nuclides; repeats the Card
-    9 reaction list (`3/`, `6/`, `3 259`, plus `3 452`, `3 455`, `3 456`, `5 455 'delayed
-    chi'/` for actinides with `za >= 90000`, terminated by `0/`) for each of the `ntemp`
-    temperatures, and terminates Card 10 with `0/`. *)
+(* Emits a standards-compliant NJOY2016 input deck
+   (`moder`/`reconr`/`broadr`/`purr`/`groupr`/`stop`) with ascending custom group bounds
+   `ign=1` matching `energy_bounds_ev`. Uses `iwt=-4` (single-nuclide flux calculator,
+   Card 8a + Card 8c) for major resonant actinides (`U-235/238`, `Pu-239/240`) and `iwt=4`
+   (Maxwellian + 1/E + fission, Card 8c) for all other nuclides; repeats the Card 9
+   reaction list (`3/`, `6/`, `3 259`, plus `3 452`, `3 455`, `3 456`, `5 455 'delayed
+   chi'/` for actinides with `za >= 90000`, terminated by `0/`) for each of the `ntemp`
+   temperatures, and terminates Card 10 with `0/`. *)
 let emit_njoy2016_deck
   ~za
   ~mat
@@ -219,10 +219,10 @@ let emit_njoy2016_deck
   Buffer.contents buf
 ;;
 
-(** Emits a standards-compliant NJOY2016 input deck using the built-in ECCO 1968-group
-    neutron structure ([ign=20]) for ultra-fine-group slowing-down collapse onto ECCO-33.
-    Uses [iwt=-4] (single-nuclide flux calculator, Card 8a + Card 8c) for major resonant
-    actinides ([U-235/238], [Pu-239/240]) and [iwt=4] otherwise. *)
+(* Emits a standards-compliant NJOY2016 input deck using the built-in ECCO 1968-group
+   neutron structure ([ign=20]) for ultra-fine-group slowing-down collapse onto ECCO-33.
+   Uses [iwt=-4] (single-nuclide flux calculator, Card 8a + Card 8c) for major resonant
+   actinides ([U-235/238], [Pu-239/240]) and [iwt=4] otherwise. *)
 let emit_njoy2016_ecco1968_deck
   ~za
   ~mat
@@ -243,18 +243,18 @@ let emit_njoy2016_ecco1968_deck
   Buffer.contents buf
 ;;
 
-(** [emit_njoy2016_deck] followed by one NJOY2016 [errorr] run per covariance file of
-    [mfcovs] (a non-empty subset of [33; 31; 35], see [errorr_mfcov_tapes]), each reading
-    the ENDF tape (-21) and the ASCII GENDF tape 25 (required by mfcov 31 and 35, which
-    use its MF3/MT452..456 and MF6/MT18 data), writing relative covariances ([irelco=1])
-    on the GENDF group structure ([ign=1] with the same bounds, as the bundle grid check
-    needs them exactly), [iwt=4] with the GROUPR weight card, at the first GROUPR
-    temperature (ERRORR's [tempin] must be on the GENDF tape). Cards per run: 1
-    [nendf npend ngout nout nin nstan], 2 [matd ign iwt iprint irelco], 3 [mprint tempin],
-    7 [iread mfcov irespr legord ifissp efmean dap] (mfcov=35: the incident-energy block
-    holding 2 MeV), 12a [ngn], 12b [ngn+1 bounds], 13 [eb tb ec tc]. mfcov=35 aborts NJOY
-    when the ENDF tape has no MF35/MT18 (or the GENDF no MT18 spectrum), so ask for it
-    only for such nuclides; mfcov=31 or 33 without data only leaves an empty tape. *)
+(* [emit_njoy2016_deck] followed by one NJOY2016 [errorr] run per covariance file of
+   [mfcovs] (a non-empty subset of [33; 31; 35], see [errorr_mfcov_tapes]), each reading
+   the ENDF tape (-21) and the ASCII GENDF tape 25 (required by mfcov 31 and 35, which use
+   its MF3/MT452..456 and MF6/MT18 data), writing relative covariances ([irelco=1]) on the
+   GENDF group structure ([ign=1] with the same bounds, as the bundle grid check needs
+   them exactly), [iwt=4] with the GROUPR weight card, at the first GROUPR temperature
+   (ERRORR's [tempin] must be on the GENDF tape). Cards per run: 1
+   [nendf npend ngout nout nin nstan], 2 [matd ign iwt iprint irelco], 3 [mprint tempin],
+   7 [iread mfcov irespr legord ifissp efmean dap] (mfcov=35: the incident-energy block
+   holding 2 MeV), 12a [ngn], 12b [ngn+1 bounds], 13 [eb tb ec tc]. mfcov=35 aborts NJOY
+   when the ENDF tape has no MF35/MT18 (or the GENDF no MT18 spectrum), so ask for it only
+   for such nuclides; mfcov=31 or 33 without data only leaves an empty tape. *)
 let emit_njoy2016_errorr_deck
   ~za
   ~mat
@@ -312,9 +312,9 @@ let emit_njoy2016_errorr_deck
 
 (* OpenMC supercell & hex-lattice emitters *)
 
-(** Emits OpenMC XML inputs (`materials.xml`, `geometry.xml`, `settings.xml`,
-    `tallies.xml`) for a Superphenix MOX + B4C CSD supercell ready for headless `openmc`
-    CLI execution. Uses natural carbon (`C0`) to match OpenMC's JEFF-3.3 HDF5 library. *)
+(* Emits OpenMC XML inputs (`materials.xml`, `geometry.xml`, `settings.xml`,
+   `tallies.xml`) for a Superphenix MOX + B4C CSD supercell ready for headless `openmc`
+   CLI execution. Uses natural carbon (`C0`) to match OpenMC's JEFF-3.3 HDF5 library. *)
 let emit_openmc_supercell_xml ~out_dir ~(energy_bounds_ev : float array) =
   try
     mkdir_p_dir out_dir;
@@ -571,8 +571,8 @@ let hex_lattice_universes ~n_rings ~univ_id ?(corner_na_uid = None) () =
   Buffer.contents buf
 ;;
 
-(** Emits exact-pin hexagonal lattice OpenMC decks (`mox_271`, `rb_91`, `scp_31`) with
-    `<hex_lattice>` and `<distribcell>` pin fission tallies for Tier 1 form factors. *)
+(* Emits exact-pin hexagonal lattice OpenMC decks (`mox_271`, `rb_91`, `scp_31`) with
+   `<hex_lattice>` and `<distribcell>` pin fission tallies for Tier 1 form factors. *)
 let write_openmc_pin_lattice_decks ~out_dir ~(energy_bounds_ev : float array) =
   let eb_str = ascending_bounds_str energy_bounds_ev in
   let emit_pin_bundle
@@ -741,8 +741,8 @@ let write_openmc_pin_lattice_decks ~out_dir ~(energy_bounds_ev : float array) =
     ~fixed_source:true
 ;;
 
-(** Emits Garcia-Cervantes Fig. 6.20 transversal core-blanket-reflector column OpenMC deck
-    so radial blanket and 316Ti reflector XS capture the true leaking spectrum. *)
+(* Emits Garcia-Cervantes Fig. 6.20 transversal core-blanket-reflector column OpenMC deck
+   so radial blanket and 316Ti reflector XS capture the true leaking spectrum. *)
 let write_openmc_transversal_column_deck ~out_dir ~(energy_bounds_ev : float array) =
   let dir = Filename.concat out_dir "transversal_column" in
   mkdir_p_dir dir;
@@ -804,11 +804,11 @@ let write_openmc_transversal_column_deck ~out_dir ~(energy_bounds_ev : float arr
   write_file (Filename.concat dir "tallies.xml") tallies_xml
 ;;
 
-(** Emits Garcia-Cervantes Fig. 6.27C 7-hex multi-assembly color-set twin decks for outer
-    curtain SCP (B4C) adjacent to MOX driver fuel and a DIMEP steel diluent assembly:
-    - [scp_dimep_colorset]: heterogeneous 31-pin SCP bundle + wrapper + homogenized
-      MOX/DIMEP
-    - [scp_dimep_colorset_hom]: identical 7-hex geometry with homogenized [scp_abs_hom] *)
+(* Emits Garcia-Cervantes Fig. 6.27C 7-hex multi-assembly color-set twin decks for outer
+   curtain SCP (B4C) adjacent to MOX driver fuel and a DIMEP steel diluent assembly:
+   - [scp_dimep_colorset]: heterogeneous 31-pin SCP bundle + wrapper + homogenized
+     MOX/DIMEP
+   - [scp_dimep_colorset_hom]: identical 7-hex geometry with homogenized [scp_abs_hom] *)
 let write_openmc_scp_dimep_colorset_deck ~out_dir ~(energy_bounds_ev : float array) =
   let eb_str = ascending_bounds_str energy_bounds_ev in
   let ulist_scp =

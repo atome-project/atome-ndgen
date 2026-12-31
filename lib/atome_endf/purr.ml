@@ -14,8 +14,8 @@ let sqrt_pi_half = 0.88622692545275801
 
 (* - SplitMix64 section - *)
 
-(** Allocation-free unboxed [SplitMix64] finalizer using [int64_u] (avoids 16-byte heap
-    boxes for intermediate 64-bit words inside inner ladder-sampling loops). *)
+(* Allocation-free unboxed [SplitMix64] finalizer using [int64_u] (avoids 16-byte heap
+   boxes for intermediate 64-bit words inside inner ladder-sampling loops). *)
 let[@inline] [@zero_alloc] splitmix64_u (x : int64_u) : int64_u =
   let z = I64.add x #0x9E3779B97F4A7C15L in
   let z = I64.mul (I64.logxor z (I64.shift_right_logical z 30)) #0xBF58476D1CE4E5B9L in
@@ -25,7 +25,7 @@ let[@inline] [@zero_alloc] splitmix64_u (x : int64_u) : int64_u =
 
 let[@inline] splitmix64 (x : int64) : int64 = I64.to_int64 (splitmix64_u (I64.of_int64 x))
 
-(** Allocation-free counter-based random word using [int64_u]. *)
+(* Allocation-free counter-based random word using [int64_u]. *)
 let[@inline] [@zero_alloc] draw_word_u (seed : int64_u) (counter : int64_u) : int64_u =
   splitmix64_u (I64.logxor (splitmix64_u seed) counter)
 ;;
@@ -34,7 +34,7 @@ let[@inline] draw_word (seed : int64) (counter : int64) : int64 =
   I64.to_int64 (draw_word_u (I64.of_int64 seed) (I64.of_int64 counter))
 ;;
 
-(** Allocation-free uniform [[0, 1)] variate (53 random bits) using [int64_u] -> [float#]. *)
+(* Allocation-free uniform [[0, 1)] variate (53 random bits) using [int64_u] -> [float#]. *)
 let[@inline] [@zero_alloc] uniform_draw_u (seed : int64_u) (counter : int64_u) : float# =
   let top53 = I64.shift_right_logical (draw_word_u seed counter) 11 in
   F.mul (F.of_float (I64.to_float top53)) (F.of_float (1.0 /. 9_007_199_254_740_992.0))
@@ -46,7 +46,7 @@ let[@inline] uniform_draw (seed : int64) (counter : int64) : float =
 
 (* - internal helpers section - *)
 
-(** Standard normal draw via Box-Muller using two consecutive [int64_u] counter slots. *)
+(* Standard normal draw via Box-Muller using two consecutive [int64_u] counter slots. *)
 let[@inline] [@zero_alloc] normal_draw_u (seed : int64_u) (counter : int64_u) : float# =
   let u1 = F.max (F.of_float 1e-15) (uniform_draw_u seed counter) in
   let u2 = uniform_draw_u seed (I64.add counter #1L) in
@@ -55,14 +55,14 @@ let[@inline] [@zero_alloc] normal_draw_u (seed : int64_u) (counter : int64_u) : 
     (F.of_float (cos (two_pi *. F.to_float u2)))
 ;;
 
-(** Wigner nearest-neighbor level spacing [s = d_bar * sqrt((-4/pi) * ln(1 - u))]. *)
+(* Wigner nearest-neighbor level spacing [s = d_bar * sqrt((-4/pi) * ln(1 - u))]. *)
 let[@inline] [@zero_alloc] wigner_spacing_u (d_bar : float#) (u : float#) : float# =
   let one_minus_u = F.max (F.of_float 1e-15) (F.sub #1.0 u) in
   F.mul d_bar (F.of_float (sqrt (-4.0 /. pi *. log (F.to_float one_minus_u))))
 ;;
 
-(** Unboxed complex Faddeeva function [w(x + i*y)] for [y > 0] using Humlicek W4 rational
-    approximations. Fully allocation-free under [[@@zero_alloc]]. *)
+(* Unboxed complex Faddeeva function [w(x + i*y)] for [y > 0] using Humlicek W4 rational
+   approximations. Fully allocation-free under [[@@zero_alloc]]. *)
 let[@inline] [@zero_alloc] faddeeva_u (x : float#) (y : float#) : #(float# * float#) =
   let cmul_re (ar : float#) (ai : float#) (br : float#) (bi : float#) : float# =
     F.sub (F.mul ar br) (F.mul ai bi)
@@ -166,9 +166,9 @@ let[@inline] [@zero_alloc] faddeeva_u (x : float#) (y : float#) : #(float# * flo
   if xf < 0.0 then #(wr, F.neg wi) else #(wr, wi)
 ;;
 
-(** Exact Doppler-broadened symmetric [psi(xi, x)] and antisymmetric [chi(xi, x)]
-    line-shape functions via Humlicek W4 Faddeeva (exact Lorentzian limit when [xi <= 0]
-    or [xi > 50]). Fully allocation-free under [[@@zero_alloc]]. *)
+(* Exact Doppler-broadened symmetric [psi(xi, x)] and antisymmetric [chi(xi, x)]
+   line-shape functions via Humlicek W4 Faddeeva (exact Lorentzian limit when [xi <= 0] or
+   [xi > 50]). Fully allocation-free under [[@@zero_alloc]]. *)
 let[@inline] [@zero_alloc] voigt_psi_chi_u (xi : float#) (x : float#) : #(float# * float#)
   =
   let xif = F.to_float xi in
@@ -183,7 +183,7 @@ let[@inline] [@zero_alloc] voigt_psi_chi_u (xi : float#) (x : float#) : #(float#
     #(F.mul scale wr, F.mul scale wi))
 ;;
 
-(** Interpolates average URR parameters inside one [(l, J)] group at [energy_ev]. *)
+(* Interpolates average URR parameters inside one [(l, J)] group at [energy_ev]. *)
 let interp_urr_group (grp : Mf2_resonance.urr_j_group) (energy_ev : float) =
   let pts = grp.points in
   let n = Array.length pts in

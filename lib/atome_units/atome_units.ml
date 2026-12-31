@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Phantom-typed physical units, group indices, and canonical ZAI identifiers. *)
+(* Phantom-typed physical units, group indices, and canonical ZAI identifiers. *)
 
 (* - modules section - *)
 

@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal fine-to-coarse reaction/scattering condensation, SPH collapse, bundle
-    finalization, and immutable [iarray] snapshot helpers for parallel [Collapse]. *)
+(* Internal fine-to-coarse reaction/scattering condensation, SPH collapse, bundle
+   finalization, and immutable [iarray] snapshot helpers for parallel [Collapse]. *)
 
 open Atome_units
 open Types
@@ -15,8 +15,8 @@ module F = Stdlib_upstream_compatible.Float_u
 
 (* Collapse validation and region condensation *)
 
-(** Validates target bounds, spectra, and absence of covariances, returning fine-group cut
-    indices and fine->coarse map. *)
+(* Validates target bounds, spectra, and absence of covariances, returning fine-group cut
+   indices and fine->coarse map. *)
 let validate_collapse_inputs
   ~(target_bounds_ev : Units.ev Units.qty array)
   ~(flux_spectrum : float array)
@@ -138,11 +138,11 @@ let dense_to_csr ~(g_coarse : int) ~(keep_diag : bool) (dense : float array) : c
   { n_rows = g_coarse; n_cols = g_coarse; indptr; indices; values }
 ;;
 
-(** Condenses all nuclides for one region in two passes:
-    1) collapse [sigma_inf], [l >= 1] scatter, and [f_factors] (current-weighted for
-       [p1_transport]);
-    2) solve coarse Bondarenko [sigma0] for self-shielded [l = 0] scatter + diagonal
-       closure, fission spectra, and transmutation ratios. *)
+(* Condenses all nuclides for one region in two passes:
+   1) collapse [sigma_inf], [l >= 1] scatter, and [f_factors] (current-weighted for
+      [p1_transport]);
+   2) solve coarse Bondarenko [sigma0] for self-shielded [l = 0] scatter + diagonal
+      closure, fission spectra, and transmutation ratios. *)
 let collapse_region_nuclides
   ?(log = Atome_log.noop)
   ?(pchip_s0 = true)
@@ -862,8 +862,8 @@ let collapse_sph_factors
 
 (* Public collapse API *)
 
-(** Builds the output [Types.bundle] from condensed arrays, clears schema 2.0 covariances
-    (incompatible with collapsed energy grids), and validates invariants. *)
+(* Builds the output [Types.bundle] from condensed arrays, clears schema 2.0 covariances
+   (incompatible with collapsed energy grids), and validates invariants. *)
 let finalize_collapsed_bundle
   ~validate
   ~b

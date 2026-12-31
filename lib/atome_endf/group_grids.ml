@@ -2,9 +2,9 @@
 
 (* - exact published energy group grids section - *)
 
-(** Exact descending energy group boundary tables in [eV] matching the published
-    CEA/WIMS/OECD-NEA/NJOY2016 definitions: ECCO-33, XMAS-172, SHEM-281, SHEM-361, and
-    ECCO-1968. *)
+(* Exact descending energy group boundary tables in [eV] matching the published
+   CEA/WIMS/OECD-NEA/NJOY2016 definitions: ECCO-33, XMAS-172, SHEM-281, SHEM-361, and
+   ECCO-1968. *)
 
 (* ECCO-33: 33 groups (34 bounds), 19.64033 MeV -> 1.00001e-5 eV. *)
 let ecco_33_bounds_ev () : float array =

@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** NJOY2016 GROUPR GENDF tape parser and temperature-block merger. *)
+(* NJOY2016 GROUPR GENDF tape parser and temperature-block merger. *)
 
 open Atome_units
 open Import
@@ -13,8 +13,8 @@ let[@cold] err_endf e : ('a, E.t) result = Error (E.Endf_error e)
 
 (* - constants section - *)
 
-(** Canonical 11 reaction rows of [sigma_inf] (fixed schema order 0..10). Immutable so
-    parallel GENDF workers share it safely across domains. *)
+(* Canonical 11 reaction rows of [sigma_inf] (fixed schema order 0..10). Immutable so
+   parallel GENDF workers share it safely across domains. *)
 let rx_names_i : string iarray =
   [: "total"
    ; "absorption"
@@ -32,7 +32,7 @@ let rx_names_i : string iarray =
 
 let rx_names = Iarray.to_array rx_names_i
 
-(** Canonical 5 self-shielded reactions stored along axis 0 of [f_factors]. *)
+(* Canonical 5 self-shielded reactions stored along axis 0 of [f_factors]. *)
 let rx_ss_names_i : string iarray =
   [: "total"; "capture"; "fission"; "elastic"; "p1_transport" :]
 ;;
@@ -84,23 +84,23 @@ type gendf_nuclide =
   ; energy_bounds_ev : Units.ev Units.qty array
   ; temp_grid_k : Units.kelvin Units.qty array
   ; sigma0_grid_b : Units.barn Units.qty array
-  ; sigma_inf : float array (** [N_rx * G], canonical rx_names order *)
-  ; f_factors : float array (** [N_rx_ss * N_T * N_s0 * G], canonical rx_ss_names order *)
+  ; sigma_inf : float array (* [N_rx * G], canonical rx_names order *)
+  ; f_factors : float array (* [N_rx_ss * N_T * N_s0 * G], canonical rx_ss_names order *)
   ; scatter_l : csr_scatter array
-  (** len = legendre_max + 1; direct CSR, row=dst col=src *)
+      (* len = legendre_max + 1; direct CSR, row=dst col=src *)
   ; inv_vel_s_per_cm : float array option
-  (** [G] from MT=259, converted from NJOY s/m to s/cm *)
-  ; chi_prompt : float array (** [G] *)
+      (* [G] from MT=259, converted from NJOY s/m to s/cm *)
+  ; chi_prompt : float array (* [G] *)
   ; fission_chi_mat : csr_scatter option
-  (** Optional column-normalized MF=6/MT=18 prompt chi matrix *)
-  ; nu_prompt : float array (** [G] *)
-  ; nu_delayed : float array (** [G] total delayed nu from MT=455 *)
+      (* Optional column-normalized MF=6/MT=18 prompt chi matrix *)
+  ; nu_prompt : float array (* [G] *)
+  ; nu_delayed : float array (* [G] total delayed nu from MT=455 *)
   ; chi_delayed : float array
-  (** [I_del * G] per-family delayed spectra from MF=5/MT=455 (empty if absent) *)
+      (* [I_del * G] per-family delayed spectra from MF=5/MT=455 (empty if absent) *)
   ; delayed_lambda_s_inv : float array option
-  (** [I_del] decay constants in s^-1 from MF=3 or MF=5 MT=455 *)
+      (* [I_del] decay constants in s^-1 from MF=3 or MF=5 MT=455 *)
   ; nu_delayed_per_family : float array option
-  (** [I_del * G] per-family delayed nu if available *)
+  (* [I_del * G] per-family delayed nu if available *)
   }
 
 (* - functions section - *)
@@ -113,17 +113,17 @@ let[@zero_alloc] njoy_to_atome_group ~ng ~ig_njoy =
 
 let[@zero_alloc] index_of_max_sigma0 arr = Gendf_parse.index_of_max_sigma0 arr
 
-(** Merge per-temperature GENDF blocks for one nuclide into [gendf_nuclide].
-    Approximations:
-    - [sigma_inf] is evaluated at the lowest temperature [sorted.(0)] and highest
-      background cross section [iz_inf], so f(T, inf) may differ from 1.0 at T > T_0.
-    - [capture] is strictly MT=102 (n,gamma) and self-shielded with MT=102 only.
-    - [absorption] is MT=101 + MT=18 when MT=101 is present, or MT=102 + MT=103 + MT=107 +
-      MT=104..106,108..117 + MT=18 otherwise.
-    - [inv_vel_s_per_cm] multiplies NJOY2016 GROUPR MT=259 (in s/m) by 0.01 (1e-2) to
-      convert to s/cm.
-    - [chi_prompt] prefers flux-weighted MF=6/MT=18 matrix when non-empty, falling back to
-      MF=6/MT=18 IG=0 constant spectrum otherwise. *)
+(* Merge per-temperature GENDF blocks for one nuclide into [gendf_nuclide].
+   Approximations:
+   - [sigma_inf] is evaluated at the lowest temperature [sorted.(0)] and highest
+     background cross section [iz_inf], so f(T, inf) may differ from 1.0 at T > T_0.
+   - [capture] is strictly MT=102 (n,gamma) and self-shielded with MT=102 only.
+   - [absorption] is MT=101 + MT=18 when MT=101 is present, or MT=102 + MT=103 + MT=107 +
+     MT=104..106,108..117 + MT=18 otherwise.
+   - [inv_vel_s_per_cm] multiplies NJOY2016 GROUPR MT=259 (in s/m) by 0.01 (1e-2) to
+     convert to s/cm.
+   - [chi_prompt] prefers flux-weighted MF=6/MT=18 matrix when non-empty, falling back to
+     MF=6/MT=18 IG=0 constant spectrum otherwise. *)
 let merge_temp_blocks
   ?(mat_liso = [])
   ?(log = Atome_log.noop)

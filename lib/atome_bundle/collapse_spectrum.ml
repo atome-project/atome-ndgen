@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal 0D, coupled multi-region, and whole-core [Core_spectrum] fine-group
-    slowing-down spectrum solvers for [Collapse]. *)
+(* Internal 0D, coupled multi-region, and whole-core [Core_spectrum] fine-group
+   slowing-down spectrum solvers for [Collapse]. *)
 
 open Types
 open Atome_error.Collapse
@@ -11,12 +11,12 @@ open Collapse_shielding
 
 (* - functions section - *)
 
-(** Solves the 0D homogeneous critical-buckling slowing-down balance
-    [(Sigma_t(g) + D(g) B^2 - Sigma_s0(g,g)) phi(g) = chi(g) + sum_{s!=g} Sigma_s0(g,s) phi(s)]
-    directly on a fine-group bundle (e.g. ECCO-1968), returning normalized [(phi, J)]
-    where [J(g) = phi(g) / (3 * Sigma_tr(g))] is the P1 current spectrum for transport-XS
-    condensation. Resolves fine-group elastic scattering dips (Na-23 2.85 keV, Fe-56 27.7
-    keV, O-16 435 keV) and Bondarenko self-shielding in O(G_fine * nnz). *)
+(* Solves the 0D homogeneous critical-buckling slowing-down balance
+   [(Sigma_t(g) + D(g) B^2 - Sigma_s0(g,g)) phi(g) = chi(g) + sum_{s!=g} Sigma_s0(g,s) phi(s)]
+   directly on a fine-group bundle (e.g. ECCO-1968), returning normalized [(phi, J)] where
+   [J(g) = phi(g) / (3 * Sigma_tr(g))] is the P1 current spectrum for transport-XS
+   condensation. Resolves fine-group elastic scattering dips (Na-23 2.85 keV, Fe-56 27.7
+   keV, O-16 435 keV) and Bondarenko self-shielding in O(G_fine * nnz). *)
 let solve_slowing_down_spectrum
   ?(log = Atome_log.noop)
   ?(temp_k = 900.0)
@@ -122,10 +122,10 @@ let solve_slowing_down_spectrum
         normalize_phi_and_current ~g_fine ~mac_tr:st.mac_tr phi))
 ;;
 
-(** Fills [into] with region [mr]'s fission source for the fine flux [phi]: every fissile
-    nuclide's production spectrum [n nu sigma_f f phi] spread over the outgoing groups by
-    its incident-energy-dependent [chi_matrix] ([chi_prompt] without one). [wf_src] is a
-    [g_fine] scratch array. Returns the region's total production per unit volume. *)
+(* Fills [into] with region [mr]'s fission source for the fine flux [phi]: every fissile
+   nuclide's production spectrum [n nu sigma_f f phi] spread over the outgoing groups by
+   its incident-energy-dependent [chi_matrix] ([chi_prompt] without one). [wf_src] is a
+   [g_fine] scratch array. Returns the region's total production per unit volume. *)
 let region_fission_source ~rx ~i_del ~g_fine ~wf_src mr ~(phi : float array) ~into =
   Array.fill into 0 g_fine 0.0;
   let mutable tot_p = 0.0 in
@@ -169,9 +169,9 @@ let region_fission_source ~rx ~i_del ~g_fine ~wf_src mr ~(phi : float array) ~in
   tot_p
 ;;
 
-(** Coupled multi-region 1968G slowing-down solver with per-region Bondarenko
-    self-shielding, incident-energy [chi_matrix] fission source, and harmonic nodal
-    diffusion coupling between regions. *)
+(* Coupled multi-region 1968G slowing-down solver with per-region Bondarenko
+   self-shielding, incident-energy [chi_matrix] fission source, and harmonic nodal
+   diffusion coupling between regions. *)
 let solve_multiregion_slowing_down_spectra
   ?(log = Atome_log.noop)
   ?(channel_streaming = true)
@@ -460,11 +460,10 @@ let solve_multiregion_slowing_down_spectra
 
 (* Fine-group whole-core spectra of a core loading *)
 
-(** [Core_spectrum.region_data] of region [mr] (network solution [phi]): removal
-    [Sigma_t - Sigma_s(g -> g)], [D = 1 / (3 Sigma_tr)], [nu Sigma_f], the fission
-    spectrum of [region_fission_source] normalized, and the off-diagonal self-shielded
-    scattering rows [sum_k n_k f_el,k(src) sigma_s0,k(src -> dst)], as the network uses
-    them. *)
+(* [Core_spectrum.region_data] of region [mr] (network solution [phi]): removal
+   [Sigma_t - Sigma_s(g -> g)], [D = 1 / (3 Sigma_tr)], [nu Sigma_f], the fission spectrum
+   of [region_fission_source] normalized, and the off-diagonal self-shielded scattering
+   rows [sum_k n_k f_el,k(src) sigma_s0,k(src -> dst)], as the network uses them. *)
 let core_region_data ~rx ~i_del ~g_fine ~escape mr ~(phi : float array)
   : Core_spectrum.region_data
   =
@@ -543,13 +542,13 @@ let core_region_data ~rx ~i_del ~g_fine ~escape mr ~(phi : float array)
   }
 ;;
 
-(** Replaces the network spectra [net] (one per bundle region, as
-    [solve_multiregion_slowing_down_spectra] returns them) by those of the fine-group
-    whole-core model of the core map [core_map] (assemblies and pitch; [Core_spectrum],
-    all rods withdrawn): each region's volume-integrated flux and its sign-weighted
-    current (axial + radial), which [w1_spectrum] then uses for the transport terms.
-    Regions with no node in the core map (e.g. the diluent of the nominal core) keep the
-    network spectra. The network spectra are the starting guess. *)
+(* Replaces the network spectra [net] (one per bundle region, as
+   [solve_multiregion_slowing_down_spectra] returns them) by those of the fine-group
+   whole-core model of the core map [core_map] (assemblies and pitch; [Core_spectrum], all
+   rods withdrawn): each region's volume-integrated flux and its sign-weighted current
+   (axial + radial), which [w1_spectrum] then uses for the transport terms. Regions with
+   no node in the core map (e.g. the diluent of the nominal core) keep the network
+   spectra. The network spectra are the starting guess. *)
 let solve_core_map_spectra
   ?(log = Atome_log.noop)
   ?(channel_streaming = true)

@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Allocation-free string-array lookup and unboxed numeric reductions shared by the
-    bundle validators and the group collapse. *)
+(* Allocation-free string-array lookup and unboxed numeric reductions shared by the bundle
+   validators and the group collapse. *)
 
 module F = Stdlib_upstream_compatible.Float_u
 

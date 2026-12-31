@@ -6,21 +6,21 @@ module E = Atome_error.Reconr
 
 (* - types section - *)
 
-(** A pointwise cross-section curve on a strictly ascending energy grid. *)
+(* A pointwise cross-section curve on a strictly ascending energy grid. *)
 type pointwise_xs =
   { energies_ev : float array
   ; sigma_b : float array
   }
 
-(** Result of a reconstruction: linearized grid plus diagnostics. *)
+(* Result of a reconstruction: linearized grid plus diagnostics. *)
 type reconstruction_result =
   { grid : pointwise_xs
   ; n_intervals_split : int
   ; max_rel_error : float
   }
 
-(** Result of a combined [MF=2 + MF=3] resolved-resonance reconstruction on a shared
-    strictly ascending energy grid with exact channel closure. *)
+(* Result of a combined [MF=2 + MF=3] resolved-resonance reconstruction on a shared
+   strictly ascending energy grid with exact channel closure. *)
 type reconstructed_nuclide =
   { total : reconstruction_result
   ; elastic : pointwise_xs
@@ -136,7 +136,7 @@ let dedup_sorted_tol ~(tol : float) (arr : float array) : float array =
 
 (* - functions section - *)
 
-(** Unboxed, zero-alloc linear interpolation on a pointwise grid at energy [e]. *)
+(* Unboxed, zero-alloc linear interpolation on a pointwise grid at energy [e]. *)
 let[@inline] [@zero_alloc] eval_linear_u (grid : pointwise_xs) (e : float#) : float# =
   let es = grid.energies_ev in
   let ss = grid.sigma_b in
@@ -168,14 +168,14 @@ let[@inline] [@zero_alloc] eval_linear_u (grid : pointwise_xs) (e : float#) : fl
           (F.div (F.mul (F.sub s1 s0) (F.sub e (F.of_float e0))) (F.of_float (e1 -. e0)))))
 ;;
 
-(** Linear interpolation on a pointwise grid at energy [e]. *)
+(* Linear interpolation on a pointwise grid at energy [e]. *)
 let[@inline] eval_linear (grid : pointwise_xs) (e : float) : float =
   F.to_float (eval_linear_u grid (F.of_float e))
 ;;
 
-(** Adaptive halving linearization using NJOY-style recursive interval bisection. Tracks
-    [max_rel_error] across converged leaf intervals and fails closed with
-    [Linearization_failed] when [max_depth] is exceeded with error above tolerance. *)
+(* Adaptive halving linearization using NJOY-style recursive interval bisection. Tracks
+   [max_rel_error] across converged leaf intervals and fails closed with
+   [Linearization_failed] when [max_depth] is exceeded with error above tolerance. *)
 let adaptive_linearize
   (exact_fn : float -> (float, E.t) result)
   (e_lo : float)
@@ -336,8 +336,8 @@ let adaptive_linearize
            }))
 ;;
 
-(** Verifies channel closure: [sigma_total(E) = sum of partials] at each grid knot within
-    relative tolerance [rel_tol]. Rejects non-finite values. *)
+(* Verifies channel closure: [sigma_total(E) = sum of partials] at each grid knot within
+   relative tolerance [rel_tol]. Rejects non-finite values. *)
 let verify_channel_closure
   (total_fn : float -> (float, E.t) result)
   (partial_fns : (string * (float -> (float, E.t) result)) list)
@@ -376,7 +376,7 @@ let verify_channel_closure
   loop 0
 ;;
 
-(** Checks non-negativity and finiteness of all cross-section values on the grid. *)
+(* Checks non-negativity and finiteness of all cross-section values on the grid. *)
 let check_non_negativity (grid : pointwise_xs) (channel : string) : (unit, E.t) result =
   let n = Array.length grid.energies_ev in
   let rec loop i =
@@ -391,8 +391,8 @@ let check_non_negativity (grid : pointwise_xs) (channel : string) : (unit, E.t) 
   loop 0
 ;;
 
-(** Collects initial seed knots from [MF=2] resolved-resonance ranges/peaks/wings and
-    [MF=3] background tables. *)
+(* Collects initial seed knots from [MF=2] resolved-resonance ranges/peaks/wings and
+   [MF=3] background tables. *)
 let collect_seed_knots
   ~(mf2 : Mf2_resonance.mf2_section option)
   ~(mf3_active : Mf3_xs.mf3_section list)
@@ -950,10 +950,10 @@ let finalize_recon_chunks (chunks : recon_chunk_out array)
          })
 ;;
 
-(** Combines optional [MF=2/MT=151] ([SLBW]/[MLBW]/[Reich-Moore]/[RML]) resonance
-    reconstruction with [MF=3] background cross-section tables onto a shared adaptive
-    linearized grid with exact [<= 1e-12] channel closure and non-negativity checks,
-    optionally parallelized across up to [domains] domains. *)
+(* Combines optional [MF=2/MT=151] ([SLBW]/[MLBW]/[Reich-Moore]/[RML]) resonance
+   reconstruction with [MF=3] background cross-section tables onto a shared adaptive
+   linearized grid with exact [<= 1e-12] channel closure and non-negativity checks,
+   optionally parallelized across up to [domains] domains. *)
 let reconstruct_resolved_par
   ~(domains : int)
   ~(mf2 : Mf2_resonance.mf2_section option)
@@ -1084,8 +1084,8 @@ let reconstruct_resolved
   reconstruct_resolved_par ~domains:1 ~mf2 ~mf3 ~cfg
 ;;
 
-(** Greedy forward [O(N)] slope-envelope chord thinning preserving
-    [|y_k - y_lin(e_k)| <= err * |y_k| + err_floor] at every dropped interior knot. *)
+(* Greedy forward [O(N)] slope-envelope chord thinning preserving
+   [|y_k - y_lin(e_k)| <= err * |y_k| + err_floor] at every dropped interior knot. *)
 let thin_grid (g : pointwise_xs) ~(err : float) ~(err_floor : float) : pointwise_xs =
   let n = Array.length g.energies_ev in
   if n <= 2
@@ -1133,8 +1133,8 @@ let thin_grid (g : pointwise_xs) ~(err : float) ~(err_floor : float) : pointwise
     { energies_ev = out_e; sigma_b = out_s })
 ;;
 
-(** Thins all 5 channels of a [reconstructed_nuclide] jointly on a shared energy grid in
-    strictly [O(N)] time via exact slope-envelope chord intersection. *)
+(* Thins all 5 channels of a [reconstructed_nuclide] jointly on a shared energy grid in
+   strictly [O(N)] time via exact slope-envelope chord intersection. *)
 let thin_nuclide (nuc : reconstructed_nuclide) ~(err : float) ~(err_floor : float)
   : reconstructed_nuclide
   =
