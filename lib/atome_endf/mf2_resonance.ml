@@ -218,8 +218,8 @@ type prepared_section =
   ; ranges : prepared_range iarray
   }
 
-(** Reusable caller-owned scratch workspace eliminating per-energy array allocations
-    during resonance reconstruction ([SLBW]/[MLBW]/[Reich-Moore]/[RML]). *)
+(* Reusable caller-owned scratch workspace eliminating per-energy array allocations during
+   resonance reconstruction ([SLBW]/[MLBW]/[Reich-Moore]/[RML]). *)
 type eval_scratch =
   { mutable grp_j2 : int array
   ; mutable grp_aj : float array
@@ -403,9 +403,9 @@ let eval_ap_tab_clamped (tab : Endf_tab.tab1) (e_ev : float) : float =
   F.to_float (eval_ap_tab_clamped_u tab (F.of_float e_ev))
 ;;
 
-(** Inverts a [1x1], [2x2], or [3x3] complex matrix [(m_re, m_im)] directly into
-    preallocated [(w_re, w_im)] without heap allocation. Returns [true] on success,
-    [false] if singular or non-finite. *)
+(* Inverts a [1x1], [2x2], or [3x3] complex matrix [(m_re, m_im)] directly into
+   preallocated [(w_re, w_im)] without heap allocation. Returns [true] on success, [false]
+   if singular or non-finite. *)
 let[@zero_alloc] invert_complex_small_into
   (n : int)
   (m_re : float array)
@@ -531,9 +531,9 @@ let[@zero_alloc] invert_complex_small_into
       true))
 ;;
 
-(** Inverts an [n x n] complex matrix [(m_re, m_im)] into caller-owned [(w_re, w_im)]
-    using Gauss-Jordan elimination with partial pivoting inside scratch [(a_re, a_im)]
-    with zero heap allocation. Returns [true] on success, [false] if singular. *)
+(* Inverts an [n x n] complex matrix [(m_re, m_im)] into caller-owned [(w_re, w_im)] using
+   Gauss-Jordan elimination with partial pivoting inside scratch [(a_re, a_im)] with zero
+   heap allocation. Returns [true] on success, [false] if singular. *)
 let[@zero_alloc] invert_complex_matrix_into
   (n : int)
   (m_re : float array)
@@ -643,11 +643,11 @@ let[@zero_alloc] invert_complex_matrix_into
 
 let pi = 4.0 *. atan 1.0
 
-(** Wave-number constant in (10^-12 cm)^-1 eV^(-1/2):
-    [k = 2.196771e-3 * (AWRI/(AWRI+1)) * sqrt(E)] in (10^-12 cm)^-1. *)
+(* Wave-number constant in (10^-12 cm)^-1 eV^(-1/2):
+   [k = 2.196771e-3 * (AWRI/(AWRI+1)) * sqrt(E)] in (10^-12 cm)^-1. *)
 let k_constant = 2.196771e-3
 
-(** Default scattering radius in 10^-12 cm: [a = 0.123 * AWRI^(1/3) + 0.08]. *)
+(* Default scattering radius in 10^-12 cm: [a = 0.123 * AWRI^(1/3) + 0.08]. *)
 let[@inline] default_scattering_radius (awri : float) : float =
   (0.123 *. (awri ** (1.0 /. 3.0))) +. 0.08
 ;;
@@ -1088,9 +1088,9 @@ let mlbw_l_wave_u
         None)))
 ;;
 
-(** Evaluates one [l]-wave block in the Reich-Moore ([LRF = 3]) reduced R-matrix formalism
-    (ENDF-6 Appendix D.1.3) directly into [scratch.out_buf] with zero per-energy
-    allocation. *)
+(* Evaluates one [l]-wave block in the Reich-Moore ([LRF = 3]) reduced R-matrix formalism
+   (ENDF-6 Appendix D.1.3) directly into [scratch.out_buf] with zero per-energy
+   allocation. *)
 let reich_moore_l_wave_u
   ~(scratch : eval_scratch)
   ~(naps : int)
@@ -1313,8 +1313,8 @@ let reich_moore_l_wave_u
         None)))
 ;;
 
-(** Evaluates an R-Matrix Limited ([LRF = 7], [KRM = 3] Reich-Moore) resolved range
-    directly into [scratch.out_buf] with zero per-energy allocation. *)
+(* Evaluates an R-Matrix Limited ([LRF = 7], [KRM = 3] Reich-Moore) resolved range
+   directly into [scratch.out_buf] with zero per-energy allocation. *)
 let eval_rml_range_u
   ~(scratch : eval_scratch)
   (rr : resolved_range)
@@ -3057,7 +3057,7 @@ let parse_l_wave_list ~(formalism : formalism) (tape : Endf_record.tape) (idx : 
         fill 0)
 ;;
 
-(** Parses an R-Matrix Limited ([LRF = 7]) resolved range body. *)
+(* Parses an R-Matrix Limited ([LRF = 7]) resolved range body. *)
 let parse_rml_range
   (tape : Endf_record.tape)
   (idx : int)
@@ -3268,8 +3268,8 @@ let parse_resolved_range
           read_l_waves 0 (idx + 1)))
 ;;
 
-(** Parses an unresolved resonance range ([LRU = 2]) body into structured
-    [unresolved_range] data (supports [LRF=1] with [LFW=0/1], and [LRF=2]). *)
+(* Parses an unresolved resonance range ([LRU = 2]) body into structured
+   [unresolved_range] data (supports [LRF=1] with [LFW=0/1], and [LRF=2]). *)
 let parse_unresolved_range
   (tape : Endf_record.tape)
   (idx : int)

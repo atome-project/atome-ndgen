@@ -29,7 +29,7 @@ let inv_sqrt3 = 0.57735026918962576451
 
 (* - quadrature helpers section - *)
 
-(** Fraction of descending group [[e_lo, e_hi]] overlapping ENDF bin [[a, b]]. *)
+(* Fraction of descending group [[e_lo, e_hi]] overlapping ENDF bin [[a, b]]. *)
 let[@inline always] [@zero_alloc] overlap_frac_u
   ~(e_lo : float#)
   ~(e_hi : float#)

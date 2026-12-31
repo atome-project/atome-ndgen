@@ -1,12 +1,12 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Thin OCaml bindings over [hdf5_stubs.c]. Calls serialize under a C mutex because
-    libhdf5 may be built without thread-safety; object time tracking is disabled on
-    creation so identical inputs yield byte-identical HDF5 files. *)
+(* Thin OCaml bindings over [hdf5_stubs.c]. Calls serialize under a C mutex because
+   libhdf5 may be built without thread-safety; object time tracking is disabled on
+   creation so identical inputs yield byte-identical HDF5 files. *)
 
 (* - types section - *)
 
-(** Opaque custom-block HDF5 file handle managed by [hdf5_stubs.c]. *)
+(* Opaque custom-block HDF5 file handle managed by [hdf5_stubs.c]. *)
 type file
 
 (* - externals section - *)

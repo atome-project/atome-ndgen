@@ -109,9 +109,9 @@ let[@inline always] exp_neg_sq (z : float) : float =
   if abs_float z > 27.0 then 0.0 else exp (-.(z *. z))
 ;;
 
-(** Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]] given precomputed [h0],
-    [e1 = exp(-z1^2)], and [e2 = exp(-z2^2)] so consecutive segments reuse endpoint [erfc]
-    and [exp] evaluations without repeating libm calls. *)
+(* Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]] given precomputed [h0],
+   [e1 = exp(-z1^2)], and [e2 = exp(-z2^2)] so consecutive segments reuse endpoint [erfc]
+   and [exp] evaluations without repeating libm calls. *)
 let[@inline always] [@zero_alloc] moments_from_h0_exp
   (z1f : float)
   (z2f : float)
@@ -131,10 +131,10 @@ let[@inline always] [@zero_alloc] moments_from_h0_exp
   #(F.of_float h0, F.of_float h1, F.of_float h2, F.of_float h3, F.of_float h4)
 ;;
 
-(** Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]]. Returned as an unboxed
-    5-tuple of [float#] under [[@zero_alloc]] so every piecewise-linear knot segment in
-    [broaden_point_xs] stays register-resident without allocating a 5-tuple or 5 boxed
-    floats per segment. *)
+(* Cancellation-free Gaussian moments [H_0..H_4] over [[z1, z2]]. Returned as an unboxed
+   5-tuple of [float#] under [[@zero_alloc]] so every piecewise-linear knot segment in
+   [broaden_point_xs] stays register-resident without allocating a 5-tuple or 5 boxed
+   floats per segment. *)
 let[@inline] [@zero_alloc] moments (z1 : float#) (z2 : float#)
   : #(float# * float# * float# * float# * float#)
   =
@@ -150,7 +150,7 @@ let[@inline] [@zero_alloc] moments (z1 : float#) (z2 : float#)
   moments_from_h0_exp z1f z2f h0 (exp_neg_sq z1f) (exp_neg_sq z2f)
 ;;
 
-(** Unboxed Gaussian moments [H_0..H_4] over the upper tail [[z1, +inf)], checked
+(* Unboxed Gaussian moments [H_0..H_4] over the upper tail [[z1, +inf)], checked
     [[@zero_alloc]] to avoid heap boxing when closing the high-energy Doppler integral. *)
 let[@inline] [@zero_alloc] moments_inf (z1 : float#)
   : #(float# * float# * float# * float# * float#)
@@ -396,9 +396,9 @@ let precompute_seg_coeffs_4
   { a_el; b_el; a_cp; b_cp; a_fs; b_fs; a_ot; b_ot }
 ;;
 
-(** Evaluates [SIGMA1] Doppler broadening at [e_ev] using precomputed reduced speeds
-    [x_k = sqrt(alpha * E_k)] and segment coefficients [sc], caching endpoint [erfc] and
-    [exp] evaluations across consecutive segments. *)
+(* Evaluates [SIGMA1] Doppler broadening at [e_ev] using precomputed reduced speeds
+   [x_k = sqrt(alpha * E_k)] and segment coefficients [sc], caching endpoint [erfc] and
+   [exp] evaluations across consecutive segments. *)
 let[@zero_alloc] broaden_point_xs_precomp
   (xs : float array)
   (ys : float array)
@@ -545,9 +545,9 @@ let[@zero_alloc] broaden_point_xs_precomp
       F.of_float (Float.max 0.0 res)))
 ;;
 
-(** Fused 4-channel [SIGMA1] Doppler broadening sharing the window search, precomputed
-    linear coefficients [sc], shared polynomial bases [(poly_a, poly_b)], and consecutive
-    endpoint [(erfc, exp)] caches across [(elastic, capture, fission, other)]. *)
+(* Fused 4-channel [SIGMA1] Doppler broadening sharing the window search, precomputed
+   linear coefficients [sc], shared polynomial bases [(poly_a, poly_b)], and consecutive
+   endpoint [(erfc, exp)] caches across [(elastic, capture, fission, other)]. *)
 let[@zero_alloc] broaden_4_xs
   (xs : float array)
   (y_el : float array)
@@ -880,8 +880,8 @@ let[@zero_alloc] find_first_ge_i (xs : float iarray) (n : int) (target : float#)
   lo
 ;;
 
-(** Immutable [float iarray] version of [broaden_4_xs] shared read-only across domains
-    with zero per-worker copying and [[@zero_alloc]] register accumulation. *)
+(* Immutable [float iarray] version of [broaden_4_xs] shared read-only across domains with
+   zero per-worker copying and [[@zero_alloc]] register accumulation. *)
 let[@zero_alloc] broaden_4_xs_i
   (xs : float iarray)
   (y_el : float iarray)

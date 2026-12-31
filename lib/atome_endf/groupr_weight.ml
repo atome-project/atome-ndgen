@@ -149,9 +149,9 @@ let eval_iwt4 (p : Njoy_pipeline.iwt4_params) (e : float) : float =
     c_fis *. sqrt e *. exp (-.e *. inv_tc))
 ;;
 
-(** Exact [O(N)] 1D narrow-resonance slowing-down solver using a monotonic right pointer
-    and suffix trapezoid integral above [i]. Matches NJOY2016 [iwt=-4] background source
-    ([c_src = sigma0]) with implicit bottom-segment handling. *)
+(* Exact [O(N)] 1D narrow-resonance slowing-down solver using a monotonic right pointer
+   and suffix trapezoid integral above [i]. Matches NJOY2016 [iwt=-4] background source
+   ([c_src = sigma0]) with implicit bottom-segment handling. *)
 let solve_slowing_down_flux
   ~(awr : float)
   ~(sigma0_b : float)

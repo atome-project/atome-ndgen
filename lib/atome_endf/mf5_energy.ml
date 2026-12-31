@@ -290,8 +290,8 @@ let erfc_pos (x : float) : float =
   poly *. exp (-.(x *. x))
 ;;
 
-(** Computes [u^(3/2) * E_1(u)] without overflow/underflow via Abramowitz & Stegun
-    §§5.1.53, 5.1.56. *)
+(* Computes [u^(3/2) * E_1(u)] without overflow/underflow via Abramowitz & Stegun
+   §§5.1.53, 5.1.56. *)
 let u32_e1 (u : float) : float =
   if u <= 1e-15 || u > 700.0
   then 0.0

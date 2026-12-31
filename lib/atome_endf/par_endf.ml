@@ -1,8 +1,8 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Lock-free parallel map over immutable ['a iarray] inputs, self-scheduled through one
-    shared atomic index counter. The calling domain helps drain items alongside up to
-    [domains - 1] spawned worker domains so no core idles waiting on workers. *)
+(* Lock-free parallel map over immutable ['a iarray] inputs, self-scheduled through one
+   shared atomic index counter. The calling domain helps drain items alongside up to
+   [domains - 1] spawned worker domains so no core idles waiting on workers. *)
 
 (* - functions section - *)
 

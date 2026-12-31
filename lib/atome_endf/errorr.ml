@@ -5,8 +5,8 @@ module E = Atome_error.Errorr
 
 (* - constants section - *)
 
-(** Synthetic reaction code identifying the MF35/MT18 prompt fission spectrum covariance
-    block (distinct from standard MF33 MT codes). *)
+(* Synthetic reaction code identifying the MF35/MT18 prompt fission spectrum covariance
+   block (distinct from standard MF33 MT codes). *)
 let chi_mt = 1018
 
 (* - types section - *)
@@ -18,12 +18,12 @@ type cov_block =
   ; matrix : float array
   }
 
-(** Why a covariance partner block was skipped. *)
+(* Why a covariance partner block was skipped. *)
 type skip_reason =
   | Other_material
   | Not_fission_spectrum
 
-(** One skipped ERRORR block or section, located by the MAT / MF / MT of its section. *)
+(* One skipped ERRORR block or section, located by the MAT / MF / MT of its section. *)
 type warning =
   | Skipped_partner of
       { mat : int
@@ -77,15 +77,15 @@ let same_section (t : Endf_record.tape) a b =
   t.mat.(a) = t.mat.(b) && t.mf.(a) = t.mf.(b) && t.mt.(a) = t.mt.(b)
 ;;
 
-(** Index of the first card after the section that card [i] belongs to. *)
+(* Index of the first card after the section that card [i] belongs to. *)
 let section_end (t : Endf_record.tape) i =
   let n = Endf_record.tape_length t in
   let rec go j = if j < n && same_section t j i then go (j + 1) else j in
   go i
 ;;
 
-(** The LIST record whose header is card [i], every card of which must belong to the
-    section of card [i] (a short count would otherwise read the next section). *)
+(* The LIST record whose header is card [i], every card of which must belong to the
+   section of card [i] (a short count would otherwise read the next section). *)
 let read_section_list (t : Endf_record.tape) i =
   let*? lr, next = Endf_record.read_list_tape t i in
   let rec check j =
@@ -116,7 +116,7 @@ let read_section_list_reuse ~(buf : float array) (t : Endf_record.tape) i =
   check i
 ;;
 
-(** A group vector LIST (MF3 or MF5) of exactly [ngn] values, reversed to Atome order. *)
+(* A group vector LIST (MF3 or MF5) of exactly [ngn] values, reversed to Atome order. *)
 let read_group_vector (t : Endf_record.tape) i ~ngn =
   let* lr, next = read_section_list t i in
   if lr.head.n1 <> ngn || Array.length lr.values <> ngn
@@ -136,7 +136,7 @@ type header =
   ; h_bounds : float array
   }
 
-(** MF1/MT451: HEAD then LIST [TEMPIN, 0, NGN, 0, NGN+1, 0] + ascending bounds. *)
+(* MF1/MT451: HEAD then LIST [TEMPIN, 0, NGN, 0, NGN+1, 0] + ascending bounds. *)
 let read_mf1 (t : Endf_record.tape) i =
   let n = Endf_record.tape_length t in
   let*? head = Endf_record.parse_cont_tape t i in
@@ -176,9 +176,9 @@ let read_mf1 (t : Endf_record.tape) i =
           , next ))
 ;;
 
-(** Row LIST records of one partner matrix, starting at card [j0], until row IG = NGN.
-    When [keep = false], validates rows without allocating a dense [ngn * ngn] matrix.
-    Threads [row_buf] through so callers reuse one scratch buffer across partners. *)
+(* Row LIST records of one partner matrix, starting at card [j0], until row IG = NGN. When
+   [keep = false], validates rows without allocating a dense [ngn * ngn] matrix. Threads
+   [row_buf] through so callers reuse one scratch buffer across partners. *)
 let read_rows (t : Endf_record.tape) j0 ~(sec_idx : int) ~ngn ~mat1 ~mt1 ~keep ~row_buf =
   let n = Endf_record.tape_length t in
   let matrix = if keep then Array.make (ngn * ngn) 0.0 else [||] in
@@ -230,8 +230,8 @@ let read_rows (t : Endf_record.tape) j0 ~(sec_idx : int) ~ngn ~mat1 ~mt1 ~keep ~
   row j0 0 row_buf
 ;;
 
-(** One MF33 or MF35 section (card [i] is its HEAD): the kept partner blocks, the number
-    of skipped other-material partners, warnings, and the index after the section. *)
+(* One MF33 or MF35 section (card [i] is its HEAD): the kept partner blocks, the number of
+   skipped other-material partners, warnings, and the index after the section. *)
 let read_cov_section (t : Endf_record.tape) i ~ngn ~mat =
   let n = Endf_record.tape_length t in
   let sec_mf = t.mf.(i) in
@@ -338,8 +338,8 @@ let warning_to_string = function
     Printf.sprintf "MAT %d MF%d/MT%d: section skipped (not used by Atome)" mat mf mt
 ;;
 
-(** Parses one NJOY ERRORR output [tape] into group grids, MF3/MF5 spectra, and kept
-    same-material MF31/33/35 relative covariance blocks in Atome group order. *)
+(* Parses one NJOY ERRORR output [tape] into group grids, MF3/MF5 spectra, and kept
+   same-material MF31/33/35 relative covariance blocks in Atome group order. *)
 let parse_tape (t : Endf_record.tape) : (tape, E.t) result =
   let n = Endf_record.tape_length t in
   let mutable hdr = None in

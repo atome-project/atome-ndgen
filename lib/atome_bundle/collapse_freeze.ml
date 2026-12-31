@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal immutable [iarray] bundle and region-solution snapshots for mode-checked
-    parallel [Collapse] workers via [Par.map]. *)
+(* Internal immutable [iarray] bundle and region-solution snapshots for mode-checked
+   parallel [Collapse] workers via [Par.map]. *)
 
 open Atome_units
 open Types

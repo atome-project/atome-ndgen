@@ -260,8 +260,8 @@ let legendre_p (l : int) (mu : float) : float =
     p1)
 ;;
 
-(** Semi-empirical neutron separation energy [S_n] (MeV) for ENDF-6 §6.2.3.2 Kalbach-Mann
-    slope systematics. *)
+(* Semi-empirical neutron separation energy [S_n] (MeV) for ENDF-6 §6.2.3.2 Kalbach-Mann
+   slope systematics. *)
 let kalbach_sep_energy_n ~(z : float) ~(a : float) : float =
   if a <= 1.0
   then 0.0
@@ -286,7 +286,7 @@ let kalbach_sep_energy_n ~(z : float) ~(a : float) : float =
     +. (1.211 *. ((zc *. zc /. ac) -. (z *. z /. a))))
 ;;
 
-(** ENDF-6 §6.2.3.2 Kalbach-Mann angular slope parameter [a(e_in, e_out)]. *)
+(* ENDF-6 §6.2.3.2 Kalbach-Mann angular slope parameter [a(e_in, e_out)]. *)
 let kalbach_slope_a ~(e_in_ev : float) ~(e_out_ev : float) ~(z : float) ~(a : float)
   : float
   =
@@ -303,8 +303,8 @@ let kalbach_slope_a ~(e_in_ev : float) ~(e_out_ev : float) ~(z : float) ~(a : fl
     (0.04 *. x1) +. (1.8e-6 *. x1 *. x1 *. x1) +. (6.7e-7 *. 0.5 *. x3 *. x3 *. x3 *. x3))
 ;;
 
-(** Analytic Legendre moments [M_l = integral_{-1}^1 P_l(mu) f_KM(mu) dmu] for
-    Kalbach-Mann ([LANG=2]) angular distributions, written into preallocated [out]. *)
+(* Analytic Legendre moments [M_l = integral_{-1}^1 P_l(mu) f_KM(mu) dmu] for Kalbach-Mann
+   ([LANG=2]) angular distributions, written into preallocated [out]. *)
 let kalbach_moments_into ~(out : float array) ~(a : float) ~(r : float) ~(max_l : int) =
   let n_l = Array.length out in
   if n_l > 0 then out.(0) <- 1.0;
@@ -343,7 +343,7 @@ let kalbach_moments_into ~(out : float array) ~(a : float) ~(r : float) ~(max_l 
       done))
 ;;
 
-(** Overflow-safe Kalbach-Mann angular PDF [f_KM(mu)] normalized on [[-1, 1]]. *)
+(* Overflow-safe Kalbach-Mann angular PDF [f_KM(mu)] normalized on [[-1, 1]]. *)
 let kalbach_pdf ~(a : float) ~(r : float) ~(mu : float) : float =
   if a <= 1e-4
   then

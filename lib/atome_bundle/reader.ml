@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Bundle directory read-back: the inverse of [Writer.write_bundle]. *)
+(* Bundle directory read-back: the inverse of [Writer.write_bundle]. *)
 
 open Atome_units
 open Types

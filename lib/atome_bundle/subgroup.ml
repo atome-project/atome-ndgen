@@ -484,9 +484,9 @@ let pchip_slopes ~(xs : float array) ~(ys : float array) : float array =
   slopes
 ;;
 
-(** Computes the clamped Hermite interval and basis weights
-    [#(lo, hi, h00, h10_h, h01, h11_h)] once for [x] on strictly ascending [xs], so all 5
-    self-shielded reactions reuse a single binary search and cubic evaluation. *)
+(* Computes the clamped Hermite interval and basis weights
+   [#(lo, hi, h00, h10_h, h01, h11_h)] once for [x] on strictly ascending [xs], so all 5
+   self-shielded reactions reuse a single binary search and cubic evaluation. *)
 let[@zero_alloc] pchip_bracket ~(xs : float array) (x : float#)
   : #(int * int * float# * float# * float# * float#)
   =
@@ -525,7 +525,7 @@ let[@zero_alloc] pchip_bracket ~(xs : float array) (x : float#)
         #(lo, hi, F.of_float h00, F.of_float h10_h, F.of_float h01, F.of_float h11_h))))
 ;;
 
-(** Evaluates a PCHIP curve using a precomputed [pchip_bracket]. Zero-allocation. *)
+(* Evaluates a PCHIP curve using a precomputed [pchip_bracket]. Zero-allocation. *)
 let[@inline always] [@zero_alloc] eval_pchip_bracket_u
   ~(ys : float array)
   ~(slopes : float array)

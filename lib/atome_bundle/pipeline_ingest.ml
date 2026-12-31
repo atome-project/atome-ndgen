@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal parallel ENDF/GENDF/ERRORR ingestion, provenance hashing, and nuclide
-    assembly helpers for [Pipeline]. *)
+(* Internal parallel ENDF/GENDF/ERRORR ingestion, provenance hashing, and nuclide assembly
+   helpers for [Pipeline]. *)
 
 open Atome_units
 open Atome_endf
@@ -12,8 +12,8 @@ module F = Stdlib_upstream_compatible.Float_u
 
 (* - types section - *)
 
-(** One ENDF ingestion task. Immutable (a constructor over a path), so worker domains may
-    read the task array concurrently. *)
+(* One ENDF ingestion task. Immutable (a constructor over a path), so worker domains may
+   read the task array concurrently. *)
 type ingest_task =
   | Gendf_tape of string
   | Fission_energy of string
@@ -40,8 +40,8 @@ let jeff_default_delayed_lambda =
     [| 0.01246; 0.02829; 0.04252; 0.13304; 0.29247; 0.66649; 1.63478; 3.55460 |]
 ;;
 
-(** Default radiative-capture Q-values [eV] for common SFR/LWR nuclides when not
-    overridden in config. *)
+(* Default radiative-capture Q-values [eV] for common SFR/LWR nuclides when not overridden
+   in config. *)
 let default_kappa_capture_ev zai =
   match zai with
   | 50100 -> Some 1.1454e7 (* B-10(n,g)B-11 *)
@@ -71,9 +71,9 @@ let default_kappa_capture_ev zai =
   | _ -> None
 ;;
 
-(** Hashes file contents ONLY (keyed by role + basename, never directory/absolute paths)
-    via streaming 64 KiB Digestif chunks so provenance hashes are machine-independent and
-    O(1) RAM. *)
+(* Hashes file contents ONLY (keyed by role + basename, never directory/absolute paths)
+   via streaming 64 KiB Digestif chunks so provenance hashes are machine-independent and
+   O(1) RAM. *)
 let hash_input_provenance (role_paths : (string * string) list) =
   let keyed =
     List.map (fun (role, p) -> role, Filename.basename p, p) role_paths
@@ -119,8 +119,8 @@ let parse_sf_yield_file path =
   | Ok [] -> Mf8_mt454_459.parse_file ~target_mt:459 path
 ;;
 
-(** Runs one task (on any domain), buffering structured log entries (stamped when they are
-    emitted) for deterministic file-order replay through [log] on the main domain. *)
+(* Runs one task (on any domain), buffering structured log entries (stamped when they are
+   emitted) for deterministic file-order replay through [log] on the main domain. *)
 let run_ingest_task ~mat_liso ~log task =
   let buf, task_log = Atome_log.buffered_child log in
   let outcome =
@@ -152,10 +152,10 @@ let run_ingest_task ~mat_liso ~log task =
   outcome, Atome_log.Sink.buffer_entries buf
 ;;
 
-(** Results of one task category, files in order, as a sequential parse of those files
-    would produce them: buffered entries are replayed through [log] in file order and
-    parsing "stops" at the first error (later files of the category stay silent, the error
-    is wrapped in [File_context]), and an exception a parse raised is re-raised. *)
+(* Results of one task category, files in order, as a sequential parse of those files
+   would produce them: buffered entries are replayed through [log] in file order and
+   parsing "stops" at the first error (later files of the category stay silent, the error
+   is wrapped in [File_context]), and an exception a parse raised is re-raised. *)
 let replay_category ~log outcomes ~offset paths project =
   let rec loop i acc = function
     | [] -> Ok (List.rev acc |> List.concat)
@@ -433,9 +433,9 @@ let check_gnuc_grid_compatibility
   loop gnucs
 ;;
 
-(** Schema 2.0.0 covariances of the bundle [nuclides] from the configured ERRORR tapes
-    (none without [errorr_files]); their log lines go to stderr. ERRORR covariances live
-    on the GENDF group structure, so a collapsing configuration is rejected. *)
+(* Schema 2.0.0 covariances of the bundle [nuclides] from the configured ERRORR tapes
+   (none without [errorr_files]); their log lines go to stderr. ERRORR covariances live on
+   the GENDF group structure, so a collapsing configuration is rejected. *)
 let build_covariances
   ~log
   (cfg : build_config)

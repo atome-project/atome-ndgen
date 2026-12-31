@@ -1,18 +1,18 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal Superphénix composition defaults, channel geometry, hexagonal-prism
-    first-flight escape probabilities, and colorset current helpers for [Collapse]. *)
+(* Internal Superphénix composition defaults, channel geometry, hexagonal-prism
+   first-flight escape probabilities, and colorset current helpers for [Collapse]. *)
 
 module F = Stdlib_upstream_compatible.Float_u
 
 (* - constants section - *)
 
-(** Natural-Na atomic density at 720 K [atom/b-cm], matching [atome-nuclear]'s
-    [sfr_bench.rs]. *)
+(* Natural-Na atomic density at 720 K [atom/b-cm], matching [atome-nuclear]'s
+   [sfr_bench.rs]. *)
 let spx_n_na_pure_720k = 0.022185634558
 
-(** Constructs one Superphénix 1 homogenized mixture (in [atom/b-cm]) with 316Ti steel and
-    natural B4C isotopic splits matching [sfr_bench.rs::density_for_spx_region_in_bundle]. *)
+(* Constructs one Superphénix 1 homogenized mixture (in [atom/b-cm]) with 316Ti steel and
+   natural B4C isotopic splits matching [sfr_bench.rs::density_for_spx_region_in_bundle]. *)
 let make_spx_mixture
   ?(u235 = 0.0)
   ?(u238 = 0.0)
@@ -65,10 +65,10 @@ let make_spx_mixture
   List.filter (fun (_, d) -> d > 0.0) with_b4c
 ;;
 
-(** Default Superphénix 1 homogenized inner-core MOX atom densities [at/b-cm] matching
-    [atome-nuclear]'s [sfr_bench.rs::density_for_spx_region_in_bundle] (95.5% TD MOX,
-    15.70% Pu+Am, 316Ti steel, 720 K sodium). Used by [solve_slowing_down_spectrum] when
-    no custom mixture is provided. *)
+(* Default Superphénix 1 homogenized inner-core MOX atom densities [at/b-cm] matching
+   [atome-nuclear]'s [sfr_bench.rs::density_for_spx_region_in_bundle] (95.5% TD MOX,
+   15.70% Pu+Am, 316Ti steel, 720 K sodium). Used by [solve_slowing_down_spectrum] when no
+   custom mixture is provided. *)
 let default_spx_ic_mox_mixture : (int * float) list =
   make_spx_mixture
     ~u235:0.0000177
@@ -85,9 +85,9 @@ let default_spx_ic_mox_mixture : (int * float) list =
     ()
 ;;
 
-(** All 11 Superphénix 1 region specs: [(region_id, temp_k, vol_cm3, b2_ext, mixture)].
-    Fuel/blankets run at 900 K; sodium, steel diluent, reflector, and B4C absorber at
-    720 K. *)
+(* All 11 Superphénix 1 region specs: [(region_id, temp_k, vol_cm3, b2_ext, mixture)].
+   Fuel/blankets run at 900 K; sodium, steel diluent, reflector, and B4C absorber at
+   720 K. *)
 let default_spx_region_mixtures : (string * float * (int * float) list) list =
   let oc_mox =
     make_spx_mixture
@@ -132,14 +132,14 @@ let default_spx_region_mixtures : (string * float * (int * float) list) list =
   ]
 ;;
 
-(** MOX regions: the sodium the void branch removes. *)
+(* MOX regions: the sodium the void branch removes. *)
 let spx_mox_regions = [ "ic_mox"; "oc_mox" ]
 
-(** Fuel-zone regions: the homogenized mixtures the temperature branches heat. *)
+(* Fuel-zone regions: the homogenized mixtures the temperature branches heat. *)
 let spx_fuel_zone_regions = [ "ic_mox"; "oc_mox"; "rad_blanket"; "ax_blanket" ]
 
-(** Fuel temperatures [K] of the temperature branches. The nominal data (900 K) is the
-    fourth point; [atome-nuclear] interpolates in [ln T] between neighbouring points. *)
+(* Fuel temperatures [K] of the temperature branches. The nominal data (900 K) is the
+   fourth point; [atome-nuclear] interpolates in [ln T] between neighbouring points. *)
 let spx_branch_temperatures_k = [ 600.0; 1500.0; 2500.0 ]
 
 (* - types section - *)
@@ -149,12 +149,12 @@ type channel_current =
   | Colorset_first_flight
 
 type prism_escape =
-  { esc_lo : float array (** bin lower in-plane distance [cm] *)
-  ; esc_hi : float array (** bin upper in-plane distance [cm] *)
-  ; esc_w : float array (** bin probability (sums to 1) *)
-  ; esc_mean_s : float (** mean in-plane distance [cm] *)
-  ; esc_gl_cos : float array (** [cos u_k] for Gauss-Legendre nodes on [[0, pi/2]] *)
-  ; esc_gl_w_cos2 : float array (** [w_k * cos^2 u_k] *)
+  { esc_lo : float array (* bin lower in-plane distance [cm] *)
+  ; esc_hi : float array (* bin upper in-plane distance [cm] *)
+  ; esc_w : float array (* bin probability (sums to 1) *)
+  ; esc_mean_s : float (* mean in-plane distance [cm] *)
+  ; esc_gl_cos : float array (* [cos u_k] for Gauss-Legendre nodes on [[0, pi/2]] *)
+  ; esc_gl_w_cos2 : float array (* [w_k * cos^2 u_k] *)
   }
 
 (* - internal helpers section - *)
@@ -175,12 +175,11 @@ let spx_region_geom reg_id =
   | _ -> 5.0e6, 0.0
 ;;
 
-(** Mean chord [cm] of the single-assembly channels (DIMEP diluent, SCP / SAC absorbers
-    and followers, neutron guide): [4 A / P] of the hexagonal assembly cross-section, i.e.
-    the 17.90 cm pitch. These steel / sodium channels are narrower than the neutron mean
-    free path in the iron and sodium resonance windows, so the window current is bounded
-    by the channel width (see [normalize_phi_and_current]). Extended regions return
-    [None]. *)
+(* Mean chord [cm] of the single-assembly channels (DIMEP diluent, SCP / SAC absorbers and
+   followers, neutron guide): [4 A / P] of the hexagonal assembly cross-section, i.e. the
+   17.90 cm pitch. These steel / sodium channels are narrower than the neutron mean free
+   path in the iron and sodium resonance windows, so the window current is bounded by the
+   channel width (see [normalize_phi_and_current]). Extended regions return [None]. *)
 let spx_channel_chord_cm reg_id =
   match reg_id with
   | "dimep_dil" | "scp_foll" | "scp_abs" | "sac_abs" | "neutron_guide" -> Some 17.90
@@ -189,7 +188,7 @@ let spx_channel_chord_cm reg_id =
 
 (* Channel current: first-flight colorset *)
 
-(** [n]-point Gauss-Legendre nodes and weights on [[a, b]] (Newton iteration on [P_n]). *)
+(* [n]-point Gauss-Legendre nodes and weights on [[a, b]] (Newton iteration on [P_n]). *)
 let gauss_legendre ~n ~a ~b =
   let x = Array.make n 0.0 in
   let w = Array.make n 0.0 in
@@ -223,8 +222,8 @@ let gauss_legendre ~n ~a ~b =
   x, w
 ;;
 
-(** Bickley-Naylor function [Ki_3(x) = int_0^{pi/2} cos^2 u exp (-x / cos u) du] using
-    precomputed [cos u_k] and [w_k * cos^2 u_k]. Checked [@zero_alloc]. *)
+(* Bickley-Naylor function [Ki_3(x) = int_0^{pi/2} cos^2 u exp (-x / cos u) du] using
+   precomputed [cos u_k] and [w_k * cos^2 u_k]. Checked [@zero_alloc]. *)
 let[@zero_alloc] bickley_ki3_u ~(cos_u : float array) ~(w_cos2 : float array) (x : float#)
   : float#
   =
@@ -240,11 +239,11 @@ let[@zero_alloc] bickley_ki3_u ~(cos_u : float array) ~(w_cos2 : float array) (x
 
 (* - functions section - *)
 
-(** In-plane distance from a uniform interior point of a regular hexagon (flat-to-flat
-    [pitch_cm]) to its boundary along a uniform in-plane direction: a 96 x 96 midpoint
-    grid of the bounding box (points inside the hexagon) times 96 directions, binned into
-    256 equal-width bins. With 3D-isotropic directions the distance is [s / sin theta],
-    which [prism_escape_terms] integrates exactly in the polar angle. *)
+(* In-plane distance from a uniform interior point of a regular hexagon (flat-to-flat
+   [pitch_cm]) to its boundary along a uniform in-plane direction: a 96 x 96 midpoint grid
+   of the bounding box (points inside the hexagon) times 96 directions, binned into 256
+   equal-width bins. With 3D-isotropic directions the distance is [s / sin theta], which
+   [prism_escape_terms] integrates exactly in the polar angle. *)
 let hex_prism_escape ~pitch_cm =
   let half = 0.5 *. pitch_cm in
   let ymax = pitch_cm /. Float.sqrt 3.0 in
@@ -303,7 +302,7 @@ let hex_prism_escape ~pitch_cm =
   }
 ;;
 
-(** Zero-allocation unboxed [(P, (1 - P) / sigma)] for [esc] at [sigma] [1/cm]. *)
+(* Zero-allocation unboxed [(P, (1 - P) / sigma)] for [esc] at [sigma] [1/cm]. *)
 let[@zero_alloc] prism_escape_terms_u (esc : prism_escape) (sigma : float#)
   : #(float# * float#)
   =
@@ -334,26 +333,26 @@ let[@zero_alloc] prism_escape_terms_u (esc : prism_escape) (sigma : float#)
     #(F.of_float p, F.of_float (q /. sf)))
 ;;
 
-(** [(P, (1 - P) / sigma)] for the infinite prism of [esc] at total cross section [sigma]
-    [1/cm]: [P = <Ki_2 (sigma s)>] is the 3D-isotropic first-flight escape probability of
-    a uniform interior source, each distance bin integrated exactly
-    ([int Ki_2 = -Ki_3 / sigma]). [(1 - P) / sigma] tends to [pi/2 <s>] when the prism is
-    transparent (the rational [1 / (sigma + 1/l)] gives [l]). *)
+(* [(P, (1 - P) / sigma)] for the infinite prism of [esc] at total cross section [sigma]
+   [1/cm]: [P = <Ki_2 (sigma s)>] is the 3D-isotropic first-flight escape probability of a
+   uniform interior source, each distance bin integrated exactly
+   ([int Ki_2 = -Ki_3 / sigma]). [(1 - P) / sigma] tends to [pi/2 <s>] when the prism is
+   transparent (the rational [1 / (sigma + 1/l)] gives [l]). *)
 let prism_escape_terms esc sigma =
   let #(p, q) = prism_escape_terms_u esc (F.of_float sigma) in
   F.to_float p, F.to_float q
 ;;
 
-(** Region-averaged current spectrum of a single-assembly channel (first-flight colorset,
-    3D-isotropic average of the gradient directions):
-    [J(g) = (1 - P) phi(g) / (3 Sigma_tr(g)) + P J_n(g)], [P] the escape probability of
-    the prism at [Sigma_tr(g)], [J_n] the B1 current [phi / (3 Sigma_tr)] of the
-    neighbours weighted by [neighbours] (coupling, any positive scale; empty = no
-    in-streaming). A neutron reaching a point of the channel was last emitted either in
-    the channel (first term) or in the surrounding medium, from which it streamed in
-    without colliding (second term). When the neighbours equal the channel this is the B1
-    current; for an opaque channel too; the rational form [phi / (3 (Sigma_tr + 1/l))] is
-    the same expression with the Wigner [P] and no in-streaming. *)
+(* Region-averaged current spectrum of a single-assembly channel (first-flight colorset,
+   3D-isotropic average of the gradient directions):
+   [J(g) = (1 - P) phi(g) / (3 Sigma_tr(g)) + P J_n(g)], [P] the escape probability of the
+   prism at [Sigma_tr(g)], [J_n] the B1 current [phi / (3 Sigma_tr)] of the neighbours
+   weighted by [neighbours] (coupling, any positive scale; empty = no in-streaming). A
+   neutron reaching a point of the channel was last emitted either in the channel (first
+   term) or in the surrounding medium, from which it streamed in without colliding (second
+   term). When the neighbours equal the channel this is the B1 current; for an opaque
+   channel too; the rational form [phi / (3 (Sigma_tr + 1/l))] is the same expression with
+   the Wigner [P] and no in-streaming. *)
 let colorset_channel_current
   esc
   ~(mac_tr : float array)
@@ -381,9 +380,9 @@ let colorset_channel_current
     else own)
 ;;
 
-(** Coupled interface geometry for Superphenix 1 nodal diffusion:
-    [(reg_a, reg_b, A_ab/d_ab)] in [cm], matching [sfr_bench.rs] nodal diffusion weights
-    between adjacent core regions. *)
+(* Coupled interface geometry for Superphenix 1 nodal diffusion:
+   [(reg_a, reg_b, A_ab/d_ab)] in [cm], matching [sfr_bench.rs] nodal diffusion weights
+   between adjacent core regions. *)
 let spx_coupling_pairs : (string * string * float) list =
   [ "ic_mox", "oc_mox", 1730.0
   ; "ic_mox", "ax_blanket", 4218.0

@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Structured, portable, zero-global logging backed by [ppx_log] and OxCaml [Capsule]. *)
+(* Structured, portable, zero-global logging backed by [ppx_log] and OxCaml [Capsule]. *)
 
 module Sexp = Sexplib0.Sexp
 module C = Capsule.Prim
@@ -20,8 +20,8 @@ type format =
   | Sexp
   | Json
 
-(** Pairs an existential capsule brand ['k] with its blocking mutex and encapsulated
-    mutable state so the wrapper crosses portability and contention cleanly. *)
+(* Pairs an existential capsule brand ['k] with its blocking mutex and encapsulated
+   mutable state so the wrapper crosses portability and contention cleanly. *)
 type 'a guarded =
   | Guarded :
       { mutex : 'k M.t
@@ -441,7 +441,7 @@ let with_tags t extra = if extra = [] then t else { t with tags = t.tags @ extra
 let set_level t lvl = Atomic.set t.min_level_rank (level_rank lvl)
 let min_level t = rank_to_level (Atomic.get t.min_level_rank)
 
-(** Single atomic load + integer comparison so disabled log sites never allocate. *)
+(* Single atomic load + integer comparison so disabled log sites never allocate. *)
 let[@inline always] [@zero_alloc strict] would_log t lvl =
   ppx_level_rank lvl >= Atomic.get t.min_level_rank
 ;;

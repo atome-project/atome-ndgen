@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Generalized linear least-squares (GLLS / Bayesian assimilation) posterior covariance
-    updater. *)
+(* Generalized linear least-squares (GLLS / Bayesian assimilation) posterior covariance
+   updater. *)
 
 open Atome_units
 open Atome_error.Covariance
@@ -45,8 +45,8 @@ let check_shape ~zai ~got ~expected =
   else Error (Attach_cov_group_mismatch { zai; got; expected })
 ;;
 
-(** Computes [W = S * C_prior] where [S] is [m x n] and [C_prior] is [n x n], both
-    row-major. *)
+(* Computes [W = S * C_prior] where [S] is [m x n] and [C_prior] is [n x n], both
+   row-major. *)
 let matmul_mn_nn (s : float array) (c : float array) m n =
   let w = Array.make (m * n) 0.0 in
   for i = 0 to m - 1 do
@@ -62,8 +62,8 @@ let matmul_mn_nn (s : float array) (c : float array) m n =
   w
 ;;
 
-(** Computes symmetric innovation matrix [V = 0.5 * (A + A^T)] where [A = W * S^T + C_exp]
-    ([m x m]). *)
+(* Computes symmetric innovation matrix [V = 0.5 * (A + A^T)] where [A = W * S^T + C_exp]
+   ([m x m]). *)
 let build_innovation (w : float array) (s : float array) (c_exp : float array) m n =
   let v = Array.make (m * m) 0.0 in
   for i = 0 to m - 1 do
@@ -84,8 +84,8 @@ let build_innovation (w : float array) (s : float array) (c_exp : float array) m
   v
 ;;
 
-(** Strict SPD Cholesky factorization [V = L L^T] with fail-closed pivot check. Returns
-    [(L, cond_diag_ratio)] on success. *)
+(* Strict SPD Cholesky factorization [V = L L^T] with fail-closed pivot check. Returns
+   [(L, cond_diag_ratio)] on success. *)
 let cholesky_spd ~zai ~rel_pivot_tol (v : float array) m =
   if not (Checks.all_finite v)
   then
@@ -152,8 +152,8 @@ let cholesky_spd ~zai ~rel_pivot_tol (v : float array) m =
         Ok (l, cond_ratio)))
 ;;
 
-(** Solves [(L L^T) x = b] into preallocated [z] and [x] using lower-triangular [L]
-    ([m x m]). *)
+(* Solves [(L L^T) x = b] into preallocated [z] and [x] using lower-triangular [L]
+   ([m x m]). *)
 let[@zero_alloc] solve_cholesky_into
   (l : float array)
   (b : float array)
@@ -178,7 +178,7 @@ let[@zero_alloc] solve_cholesky_into
   done
 ;;
 
-(** Solves [(L L^T) x = b] using lower-triangular [L] ([m x m]). *)
+(* Solves [(L L^T) x = b] using lower-triangular [L] ([m x m]). *)
 let solve_cholesky_vec (l : float array) (b : float array) m =
   let z = Array.make m 0.0 in
   let x = Array.make m 0.0 in
@@ -186,8 +186,8 @@ let solve_cholesky_vec (l : float array) (b : float array) m =
   x
 ;;
 
-(** Solves [L Z = W] and [L^T X = Z] where [W] is [m x n], returning [X = V^{-1} W].
-    Reuses scratch vectors [col_b], [z], [col_x] across all [n] columns. *)
+(* Solves [L Z = W] and [L^T X = Z] where [W] is [m x n], returning [X = V^{-1} W]. Reuses
+   scratch vectors [col_b], [z], [col_x] across all [n] columns. *)
 let solve_cholesky_matrix (l : float array) (w : float array) m n =
   let x = Array.make (m * n) 0.0 in
   let col_b = Array.make m 0.0 in

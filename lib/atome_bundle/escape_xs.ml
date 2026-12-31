@@ -24,8 +24,8 @@ let[@cold] err_dancoff_length got expected : ('a, E.t) result =
 
 (* - functions section - *)
 
-(** Zero-allocation annular mean chord kernel (ATOME-SPEC-01 Eq. 3.6) returning
-    [(status, l_bar)] directly in unboxed GPR + FP registers. *)
+(* Zero-allocation annular mean chord kernel (ATOME-SPEC-01 Eq. 3.6) returning
+   [(status, l_bar)] directly in unboxed GPR + FP registers. *)
 let[@zero_alloc strict] mean_chord_annular_u ~(r_in_cm : float#) ~(r_fo_cm : float#)
   : #(Atome_error.Annulus_status.t * float#)
   =
@@ -39,8 +39,8 @@ let[@zero_alloc strict] mean_chord_annular_u ~(r_in_cm : float#) ~(r_fo_cm : flo
     #(Atome_error.Annulus_status.Ok, F.div (F.mul #2.0 num) r_fo_cm))
 ;;
 
-(** Annular fuel pellet mean chord length referred to outer surface [cm] (ATOME-SPEC-01
-    Eq. 3.6): l_bar = 4 * V_fuel / S_outer = 2 * (r_fo^2 - r_in^2) / r_fo. *)
+(* Annular fuel pellet mean chord length referred to outer surface [cm] (ATOME-SPEC-01 Eq.
+   3.6): l_bar = 4 * V_fuel / S_outer = 2 * (r_fo^2 - r_in^2) / r_fo. *)
 let mean_chord_annular_cm ~r_in_cm ~r_fo_cm =
   let r_in_u = F.of_float r_in_cm in
   let r_fo_u = F.of_float r_fo_cm in
@@ -50,8 +50,8 @@ let mean_chord_annular_cm ~r_in_cm ~r_fo_cm =
   | Atome_error.Annulus_status.Invalid_radii -> err_invalid_radii r_in_u r_fo_u
 ;;
 
-(** Computes lattice escape cross-sections Sigma_[{e,r,g}] [cm^-1] via Wigner-Bell-Dancoff
-    rational equivalence (ATOME-SPEC-01 Eq. 3.6). *)
+(* Computes lattice escape cross-sections Sigma_[{e,r,g}] [cm^-1] via Wigner-Bell-Dancoff
+   rational equivalence (ATOME-SPEC-01 Eq. 3.6). *)
 let compute_escape_xs ~bell_factor ~mean_chord_cm ~dancoff ~n_groups =
   let n_reg = Array.length mean_chord_cm in
   if n_reg <= 0 || n_groups <= 0
@@ -94,8 +94,8 @@ let compute_escape_xs ~bell_factor ~mean_chord_cm ~dancoff ~n_groups =
     | None -> Ok { bell_factor; mean_chord_cm; dancoff; sigma_e_cm_inv })
 ;;
 
-(** Sauer (1963) Dancoff factor for a square pin lattice with optional clad/gap
-    transmission attenuation. Returns a value clamped strictly into [[0.0, 0.999]]. *)
+(* Sauer (1963) Dancoff factor for a square pin lattice with optional clad/gap
+   transmission attenuation. Returns a value clamped strictly into [[0.0, 0.999]]. *)
 let sauer_dancoff_square
   ~fuel_radius_cm
   ~clad_outer_cm
@@ -122,8 +122,8 @@ let sauer_dancoff_square
   Float.min 0.999 (Float.max 0.0 c)
 ;;
 
-(** Sauer (1963) Dancoff factor for a regular hexagonal pin lattice with flat-to-flat pin
-    pitch [pitch_cm] and optional clad/gap transmission attenuation. *)
+(* Sauer (1963) Dancoff factor for a regular hexagonal pin lattice with flat-to-flat pin
+   pitch [pitch_cm] and optional clad/gap transmission attenuation. *)
 let sauer_dancoff_hex
   ~fuel_radius_cm
   ~clad_outer_cm
@@ -151,10 +151,10 @@ let sauer_dancoff_hex
   Float.min 0.999 (Float.max 0.0 c)
 ;;
 
-(** Carlvik two-term rational equivalence coefficients [(beta1, alpha1, beta2, alpha2)]
-    satisfying [beta1 + beta2 = 1.0], [alpha1 > 0.0], [alpha2 > 0.0], and exact
-    Carlvik (1967) / Stamm'ler & Abbate closed-form approximation for escape probability
-    [P_e(Sigma)] (with [C = 0 -> (2, 2, -1, 3)]). *)
+(* Carlvik two-term rational equivalence coefficients [(beta1, alpha1, beta2, alpha2)]
+   satisfying [beta1 + beta2 = 1.0], [alpha1 > 0.0], [alpha2 > 0.0], and exact
+   Carlvik (1967) / Stamm'ler & Abbate closed-form approximation for escape probability
+   [P_e(Sigma)] (with [C = 0 -> (2, 2, -1, 3)]). *)
 let carlvik_two_term ~(dancoff : float) ~(mean_chord_cm : float)
   : float * float * float * float
   =
@@ -168,9 +168,9 @@ let carlvik_two_term ~(dancoff : float) ~(mean_chord_cm : float)
   beta1, alpha1, beta2, alpha2
 ;;
 
-(** Evaluates the effective Carlvik two-term escape cross-section [cm^-1] at fuel total
-    cross-section [sigma_f_cm_inv]:
-    [Sigma_e = ((1 - C) * (x + 6)) / (l_bar * (x + 4 + 2 C))] where [x = sigma_f * l_bar]. *)
+(* Evaluates the effective Carlvik two-term escape cross-section [cm^-1] at fuel total
+   cross-section [sigma_f_cm_inv]:
+   [Sigma_e = ((1 - C) * (x + 6)) / (l_bar * (x + 4 + 2 C))] where [x = sigma_f * l_bar]. *)
 let carlvik_sigma_e ~dancoff ~mean_chord_cm ~sigma_f_cm_inv : float =
   let c = Float.min 0.999 (Float.max 0.0 dancoff) in
   let lbar = Float.max 1e-9 mean_chord_cm in

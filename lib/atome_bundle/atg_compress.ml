@@ -1,16 +1,15 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Arithmetic Tensor Geometry (ATG) 4D Bondarenko [(rx, T, sigma0, g)] TT-SVD compression
-    with exact L2-optimal PAV [sigma0] monotonicity projection and hard [0.85x] anti-bloat
-    gating.
+(* Arithmetic Tensor Geometry (ATG) 4D Bondarenko [(rx, T, sigma0, g)] TT-SVD compression
+   with exact L2-optimal PAV [sigma0] monotonicity projection and hard [0.85x] anti-bloat
+   gating.
 
-    Implementation notes:
-    - [svd_thin] and [bipartition_svs_4d] form the smaller Gram matrix ([A A^T] when
-      [m <= n], else [A^T A]) in a flat contiguous row-major [float array] and run
-      in-place cyclic Jacobi sweeps ([jacobi_sym_eigen_inplace] /
-      [jacobi_sym_eigen_evals_inplace]) using unboxed [Float_u] ([float#]) Givens
-      rotations and [let mutable] accumulators.
-    - Eigenvalue sorting uses in-place insertion sort with zero tuple allocation. *)
+   Implementation notes:
+   - [svd_thin] and [bipartition_svs_4d] form the smaller Gram matrix ([A A^T] when
+     [m <= n], else [A^T A]) in a flat contiguous row-major [float array] and run in-place
+     cyclic Jacobi sweeps ([jacobi_sym_eigen_inplace] / [jacobi_sym_eigen_evals_inplace])
+     using unboxed [Float_u] ([float#]) Givens rotations and [let mutable] accumulators.
+   - Eigenvalue sorting uses in-place insertion sort with zero tuple allocation. *)
 
 open Atome_units
 module F = Stdlib_upstream_compatible.Float_u

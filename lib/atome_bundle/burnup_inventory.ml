@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Canonical burnup nuclide inventory and multi-library build-config generator. *)
+(* Canonical burnup nuclide inventory and multi-library build-config generator. *)
 
 open Atome_units
 
@@ -77,6 +77,8 @@ let all_libraries = [ Jeff33; Jeff40; Endfb81; Jendl5 ]
 let all_energy_grids = [ Ecco33; Ecco1968; Xmas172; Shem281; Shem361 ]
 let all_schema_versions = [ V2_0_0; V3_0_0; V3_0_0_ce ]
 
+(* Compile-time constant table constructor; fails fast only if a static entry above is
+   malformed. *)
 let make_entry ~z ~a ~isomer ~symbol ~category =
   match Nuclide_id.make ~z ~a ~isomer with
   | Ok zai -> { zai; z; a; isomer; symbol; category }
@@ -85,7 +87,7 @@ let make_entry ~z ~a ~isomer ~symbol ~category =
       ("Burnup_inventory: invalid static nuclide: " ^ Atome_error.Nuclide_id.to_string e)
 ;;
 
-(** 40 structural, coolant, absorber, and moderator isotopes (Z = 1..28). *)
+(* 40 structural, coolant, absorber, and moderator isotopes (Z = 1..28). *)
 let structural_coolant_absorber_moderator =
   [ make_entry ~z:1 ~a:1 ~isomer:0 ~symbol:"H-1" ~category:Moderator
   ; make_entry ~z:1 ~a:2 ~isomer:0 ~symbol:"H-2" ~category:Moderator
@@ -130,7 +132,7 @@ let structural_coolant_absorber_moderator =
   ]
 ;;
 
-(** 110 fission products spanning Ge-72 through Gd-160 (Z = 32..64). *)
+(* 110 fission products spanning Ge-72 through Gd-160 (Z = 32..64). *)
 let fission_products =
   [ make_entry ~z:32 ~a:72 ~isomer:0 ~symbol:"Ge-72" ~category:Fission_product
   ; make_entry ~z:32 ~a:74 ~isomer:0 ~symbol:"Ge-74" ~category:Fission_product
@@ -245,7 +247,7 @@ let fission_products =
   ]
 ;;
 
-(** 30 actinides spanning Th-230 through Cm-248 (Z = 90..96). *)
+(* 30 actinides spanning Th-230 through Cm-248 (Z = 90..96). *)
 let actinides =
   [ make_entry ~z:90 ~a:230 ~isomer:0 ~symbol:"Th-230" ~category:Actinide
   ; make_entry ~z:90 ~a:232 ~isomer:0 ~symbol:"Th-232" ~category:Actinide
@@ -290,9 +292,9 @@ let element_symbol_of_entry entry =
   | None -> entry.symbol
 ;;
 
-(** Canonical ENDF-6 MAT numbers for well-known structural, coolant, absorber, moderator,
-    and actinide isotopes; remaining isotopes use the deterministic ENDF-6 sequence rule
-    [100 * Z + 25 + 3 * rank + isomer] within each element. *)
+(* Canonical ENDF-6 MAT numbers for well-known structural, coolant, absorber, moderator,
+   and actinide isotopes; remaining isotopes use the deterministic ENDF-6 sequence rule
+   [100 * Z + 25 + 3 * rank + isomer] within each element. *)
 let canonical_mat_override zai =
   match zai with
   | 10010 -> Some 125
@@ -407,7 +409,7 @@ let canonical_mat_override zai =
   | _ -> None
 ;;
 
-(** Computes a collision-free ENDF-6 MAT ID for any entry in [catalog]. *)
+(* Computes a collision-free ENDF-6 MAT ID for any entry in [catalog]. *)
 let base_mat_of_entry (entry : nuclide_entry) =
   let zai_i = Nuclide_id.to_int entry.zai in
   match canonical_mat_override zai_i with

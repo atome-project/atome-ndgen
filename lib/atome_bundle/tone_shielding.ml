@@ -1,23 +1,23 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Heterogeneous 2D annular pin-cell collision probability matrix [P_ij], Tone's method
-    background cross-sections, and subgroup mutual-interference shielding for multi-ring
-    fuel pellets (U-238 rim and Gd2O3 onion-ring burnable poisons). *)
+(* Heterogeneous 2D annular pin-cell collision probability matrix [P_ij], Tone's method
+   background cross-sections, and subgroup mutual-interference shielding for multi-ring
+   fuel pellets (U-238 rim and Gd2O3 onion-ring burnable poisons). *)
 
 (* - types section - *)
 
-(** One annular cylindrical region inside a 2D pin cell. *)
+(* One annular cylindrical region inside a 2D pin cell. *)
 type pin_ring =
   { r_outer_cm : float
-  ; nuclide_densities : (int * float) list (** (ZAI, atom/b-cm) *)
-  ; sigma_t_by_nuclide : (int * float) list (** infinite-dilute sigma_t [b] *)
+  ; nuclide_densities : (int * float) list (* (ZAI, atom/b-cm) *)
+  ; sigma_t_by_nuclide : (int * float) list (* infinite-dilute sigma_t [b] *)
   }
 
-(** Result of Tone's method fixed-point shielding for one energy group. *)
+(* Result of Tone's method fixed-point shielding for one energy group. *)
 type tone_result =
-  { p_ij : float array (** flat [n_rings * n_rings] row-major collision probabilities *)
-  ; p_esc : float array (** escape probability from each ring out of the pin cell *)
-  ; volumes_cm2 : float array (** cross-sectional area per ring [cm^2] *)
+  { p_ij : float array (* flat [n_rings * n_rings] row-major collision probabilities *)
+  ; p_esc : float array (* escape probability from each ring out of the pin cell *)
+  ; volumes_cm2 : float array (* cross-sectional area per ring [cm^2] *)
   ; sigma0_by_ring_nuclide : (int * (int * float) list) array
   ; max_reciprocity_err : float
   ; max_row_sum_err : float
@@ -27,7 +27,7 @@ type tone_result =
 
 (* - geometry helpers section - *)
 
-(** Generates [n_rings] equal-area concentric outer radii up to [r_outer_cm]. *)
+(* Generates [n_rings] equal-area concentric outer radii up to [r_outer_cm]. *)
 let equal_area_radii ~r_outer_cm ~n_rings : float array =
   if n_rings <= 0 || not (r_outer_cm > 0.0)
   then [||]
@@ -36,7 +36,7 @@ let equal_area_radii ~r_outer_cm ~n_rings : float array =
       r_outer_cm *. Float.sqrt (Float.of_int (k + 1) /. Float.of_int n_rings))
 ;;
 
-(** Computes [n]-point Gauss-Legendre nodes and weights on [[a, b]]. *)
+(* Computes [n]-point Gauss-Legendre nodes and weights on [[a, b]]. *)
 let gauss_legendre ~n ~a ~b : float array * float array =
   let x = Array.make n 0.0 in
   let w = Array.make n 0.0 in
@@ -70,7 +70,7 @@ let gauss_legendre ~n ~a ~b : float array * float array =
   x, w
 ;;
 
-(** Computes Bickley-Naylor [Ki_3(x)] via precomputed 24-point Gauss-Legendre rule. *)
+(* Computes Bickley-Naylor [Ki_3(x)] via precomputed 24-point Gauss-Legendre rule. *)
 let ki3_eval ~(cos_u : float array) ~(w_cos2 : float array) (x : float) : float =
   if x <= 0.0
   then 0.25 *. Float.pi
@@ -85,10 +85,10 @@ let ki3_eval ~(cos_u : float array) ~(w_cos2 : float array) (x : float) : float 
 
 (* - collision probability matrix section - *)
 
-(** Computes the 2D annular cylinder collision probability matrix [P_ij] and escape
-    probabilities [P_esc] with exact reciprocity [V_i Sigma_i P_ij = V_j Sigma_j P_ji] and
-    conservation [sum_j P_ij + P_esc_i = 1] using full-chord Gauss-Legendre Bickley [Ki_3]
-    integration and white outer boundary albedo [dancoff]. *)
+(* Computes the 2D annular cylinder collision probability matrix [P_ij] and escape
+   probabilities [P_esc] with exact reciprocity [V_i Sigma_i P_ij = V_j Sigma_j P_ji] and
+   conservation [sum_j P_ij + P_esc_i = 1] using full-chord Gauss-Legendre Bickley [Ki_3]
+   integration and white outer boundary albedo [dancoff]. *)
 let annular_collision_probabilities
   ~(radii_cm : float array)
   ~(sigma_t_cm_inv : float array)
@@ -236,10 +236,10 @@ let annular_collision_probabilities
 
 (* - tone method section - *)
 
-(** Solves Tone's method heterogeneous background cross-section per annular ring [i] and
-    nuclide [m]:
-    [sigma0_{i,m} = (sum_j P_{ij} sum_{k != m in j} N_{k,j} sigma_{t,k,j} + P_esc_i Sigma_{t,i}) / sum_j P_{ij} N_{m,j}]
-    using the supplied Bondarenko [f_total(ring, zai, sigma0)] callback. *)
+(* Solves Tone's method heterogeneous background cross-section per annular ring [i] and
+   nuclide [m]:
+   [sigma0_{i,m} = (sum_j P_{ij} sum_{k != m in j} N_{k,j} sigma_{t,k,j} + P_esc_i Sigma_{t,i}) / sum_j P_{ij} N_{m,j}]
+   using the supplied Bondarenko [f_total(ring, zai, sigma0)] callback. *)
 let solve_tone_pincell
   ~(rings : pin_ring array)
   ~(dancoff : float)

@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Internal CSR scattering and prompt-fission-spectrum matrix builders for [Gendf]. *)
+(* Internal CSR scattering and prompt-fission-spectrum matrix builders for [Gendf]. *)
 
 open Atome_units
 
@@ -22,8 +22,8 @@ type csr_scatter =
 
 (* - functions section - *)
 
-(** Builds an empty [ng x ng] CSR matrix; when [keep_diag = true] pre-allocates zero
-    diagonal entries so downstream GROUPR closure checks always see a diagonal slot. *)
+(* Builds an empty [ng x ng] CSR matrix; when [keep_diag = true] pre-allocates zero
+   diagonal entries so downstream GROUPR closure checks always see a diagonal slot. *)
 let empty_csr ~ng ~keep_diag : csr_scatter =
   if keep_diag
   then
@@ -42,8 +42,8 @@ let empty_csr ~ng ~keep_diag : csr_scatter =
     }
 ;;
 
-(** Flat growable per-row scatter bucket avoiding per-entry boxed [(int * float) list]
-    allocation churn on large 1968G GENDF tapes. *)
+(* Flat growable per-row scatter bucket avoiding per-entry boxed [(int * float) list]
+   allocation churn on large 1968G GENDF tapes. *)
 type row_bucket =
   { mutable len : int
   ; mutable idx : int array
@@ -71,8 +71,8 @@ let[@inline] push_row_bucket (b : row_bucket) src v =
   b.len <- n + 1
 ;;
 
-(** Converts flat per-row scatter buckets to a sorted CSR matrix using a single
-    [ng]-element accumulator buffer, preserving exact insertion-order summation. *)
+(* Converts flat per-row scatter buckets to a sorted CSR matrix using a single
+   [ng]-element accumulator buffer, preserving exact insertion-order summation. *)
 let csr_of_row_buckets ~ng ~keep_diag (buckets : row_bucket array) : csr_scatter =
   let acc = Array.make ng 0.0 in
   let seen = Array.make ng false in
@@ -152,9 +152,9 @@ let csr_of_row_buckets ~ng ~keep_diag (buckets : row_bucket array) : csr_scatter
   { n_rows = ng; n_cols = ng; indptr; indices; values }
 ;;
 
-(** Converts per-row sparse [(src, val)] buckets (stored in reverse insertion order) to a
-    sorted CSR matrix using a single [ng]-element accumulator buffer, preserving
-    insertion-order summation. *)
+(* Converts per-row sparse [(src, val)] buckets (stored in reverse insertion order) to a
+   sorted CSR matrix using a single [ng]-element accumulator buffer, preserving
+   insertion-order summation. *)
 let csr_of_buckets ~ng ~keep_diag (buckets : (int * float) list array) : csr_scatter =
   let acc = Array.make ng 0.0 in
   let seen = Array.make ng false in
@@ -235,8 +235,8 @@ let csr_of_buckets ~ng ~keep_diag (buckets : (int * float) list array) : csr_sca
   { n_rows = ng; n_cols = ng; indptr; indices; values }
 ;;
 
-(** Column-normalizes sparse [(src, val)] buckets into a CSR matrix using only O(G)
-    scratch memory. Returns [None] if all columns are empty/zero. *)
+(* Column-normalizes sparse [(src, val)] buckets into a CSR matrix using only O(G) scratch
+   memory. Returns [None] if all columns are empty/zero. *)
 let csr_col_normalized_of_buckets ~ng (buckets : (int * float) list array)
   : csr_scatter option
   =

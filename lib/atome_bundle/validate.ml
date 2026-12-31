@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Bundle invariant checker executed before HDF5 emission and after group collapse. Keeps
-    per-element scalar checks [@zero_alloc] using index loops and [float#]. *)
+(* Bundle invariant checker executed before HDF5 emission and after group collapse. Keeps
+   per-element scalar checks [@zero_alloc] using index loops and [float#]. *)
 
 open Atome_units
 open Types
@@ -19,7 +19,7 @@ let[@inline always] is_nonneg_finite_f x = x >= 0.0 && x < Float.infinity
 
 (* Scalar and string checks *)
 
-(** Rejects empty names, path separators, [..], and NUL bytes before HDF5 path use. *)
+(* Rejects empty names, path separators, [..], and NUL bytes before HDF5 path use. *)
 let[@zero_alloc] is_safe_region_id r =
   String.length r > 0
   && r <> "."
@@ -29,7 +29,7 @@ let[@zero_alloc] is_safe_region_id r =
   && not (contains_substring ~haystack:r ~needle:"..")
 ;;
 
-(** Checks ENDF-friendly ZAI encoding (normal [Z*10000 + A*10 + m] or LFP [99xxxxx]). *)
+(* Checks ENDF-friendly ZAI encoding (normal [Z*10000 + A*10 + m] or LFP [99xxxxx]). *)
 let[@zero_alloc] is_valid_zai tz =
   if tz >= 9_900_000 && tz <= 9_909_999
   then true
@@ -43,7 +43,7 @@ let[@zero_alloc] is_valid_zai tz =
   else false
 ;;
 
-(** Returns [true] iff [arr] is non-empty, finite, > 0, and strictly ascending. *)
+(* Returns [true] iff [arr] is non-empty, finite, > 0, and strictly ascending. *)
 let[@zero_alloc] is_strictly_ascending_pos arr =
   let n = Array.length arr in
   let mutable ok = n > 0 in
@@ -172,9 +172,9 @@ let[@cold] err_chi_csr ~zai g m status arg =
     (Csr_error { context = Chi_matrix_csr zai; reason = decode_csr_reason g m status arg })
 ;;
 
-(** Single-pass O(nnz) computation of off-diagonal column sums and diagonal entries of
-    [m], matching [off_diag_column_sum_u] and [diag_entry_u] accumulation order
-    bit-for-bit. Checked [@zero_alloc] by the OxCaml compiler. *)
+(* Single-pass O(nnz) computation of off-diagonal column sums and diagonal entries of [m],
+   matching [off_diag_column_sum_u] and [diag_entry_u] accumulation order bit-for-bit.
+   Checked [@zero_alloc] by the OxCaml compiler. *)
 let[@zero_alloc] csr_column_sums_and_diags_into
   (m : csr_matrix)
   ~(off_diag : float array)
@@ -217,11 +217,11 @@ let[@zero_alloc] max_llt_err_u (l : float array) (c : float array) n : float# =
   e
 ;;
 
-(** Schema 2.0.0 covariances: one per bundle nuclide at most, sorted ascending ZAI, [G]
-    groups, distinct positive u32 reaction codes, [N * N] finite matrices ([N = R * G]),
-    [rel_cov] symmetric within [1e-12] of its largest entry with a non-negative diagonal,
-    [factor] lower-triangular with non-negative diagonal and [L L^T = rel_cov], and a
-    finite non-negative [clip_frobenius_rel]. *)
+(* Schema 2.0.0 covariances: one per bundle nuclide at most, sorted ascending ZAI, [G]
+   groups, distinct positive u32 reaction codes, [N * N] finite matrices ([N = R * G]),
+   [rel_cov] symmetric within [1e-12] of its largest entry with a non-negative diagonal,
+   [factor] lower-triangular with non-negative diagonal and [L L^T = rel_cov], and a
+   finite non-negative [clip_frobenius_rel]. *)
 let validate_covariances (b : bundle) g =
   let nuclide_zais = Hashtbl.create (max 4 (Array.length b.nuclides)) in
   Array.iter
@@ -316,8 +316,8 @@ let validate_covariances (b : bundle) g =
 
 (* - functions section - *)
 
-(** Layer 1 zero-alloc CSR invariant check returning an immediate status and bad
-    index/size. *)
+(* Layer 1 zero-alloc CSR invariant check returning an immediate status and bad
+   index/size. *)
 let[@zero_alloc] validate_csr_u g (m : csr_matrix) : #(Atome_error.Csr_status.t * int) =
   let module S = Atome_error.Csr_status in
   let indptr = m.indptr in
@@ -344,10 +344,9 @@ let[@zero_alloc] validate_csr_u g (m : csr_matrix) : #(Atome_error.Csr_status.t 
       else check_csr_entries indptr indices values g))
 ;;
 
-(** Validates all bundle invariants before writing to HDF5: descending positive energy
-    grid, fission spectrum normalization, non-negativity of XS/f-factors, decay branching
-    normalization, NJOY GROUPR l=0 scattering closure, and optional schema 2.0
-    covariances. *)
+(* Validates all bundle invariants before writing to HDF5: descending positive energy
+   grid, fission spectrum normalization, non-negativity of XS/f-factors, decay branching
+   normalization, NJOY GROUPR l=0 scattering closure, and optional schema 2.0 covariances. *)
 let validate_bundle (b : bundle) =
   let eb = b.meta.energy_bounds_ev in
   let g = Array.length eb - 1 in

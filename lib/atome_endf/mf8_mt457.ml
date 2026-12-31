@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** ENDF-6 MF=8/MT=457 radioactive decay parser (half-lives, decay constants, RTYP modes). *)
+(* ENDF-6 MF=8/MT=457 radioactive decay parser (half-lives, decay constants, RTYP modes). *)
 
 open Atome_units
 open Import
@@ -10,7 +10,7 @@ module E = Atome_error.Mf8_mt457
 (* - types section - *)
 
 type decay_mode_entry =
-  { mode_id : int (** 0:beta-, 1:EC/beta+, 2:alpha, 3:IT, 4:beta-xn, 5:SF, 6:n, 7:p *)
+  { mode_id : int (* 0:beta-, 1:EC/beta+, 2:alpha, 3:IT, 4:beta-xn, 5:SF, 6:n, 7:p *)
   ; target_zai : int
   ; branching_ratio : float
   ; q_ev : float
@@ -64,8 +64,8 @@ let[@cold] err_branching_sum_deviation ~zai ~br_sum ~dev : ('a, E.t) result =
 
 (* - functions section - *)
 
-(** Parse ENDF-6 RTYP decimal digit chains (e.g. 1.0=beta-, 1.5=beta-n, 1.55=beta-2n,
-    1.4=beta-alpha, 2.7=EC/beta+p, 5.0=n, 6.0=SF, 7.0=p) into (mode_id, target_zai). *)
+(* Parse ENDF-6 RTYP decimal digit chains (e.g. 1.0=beta-, 1.5=beta-n, 1.55=beta-2n,
+   1.4=beta-alpha, 2.7=EC/beta+p, 5.0=n, 6.0=SF, 7.0=p) into (mode_id, target_zai). *)
 let classify_rtyp ~z ~a ~rtyp ~rfs =
   if not (rtyp > 0.0 && rtyp < Float.infinity)
   then err_non_positive_rtyp rtyp
@@ -138,8 +138,8 @@ let classify_rtyp ~z ~a ~rtyp ~rfs =
            | Error e -> err_invalid_target ~rtyp ~z:tz ~a:ta ~isomer:rfs e)))
 ;;
 
-(** Scans an ENDF [tape] for all MF=8/MT=457 decay sections, deriving total and SF decay
-    constants ([ln(2) / T_1/2]), Q-values, and renormalized mode branchings. *)
+(* Scans an ENDF [tape] for all MF=8/MT=457 decay sections, deriving total and SF decay
+   constants ([ln(2) / T_1/2]), Q-values, and renormalized mode branchings. *)
 let parse_tape ?(log = Atome_log.noop) (tape : Endf_record.tape)
   : (decay_data list, E.t) result
   =

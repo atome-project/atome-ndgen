@@ -1,8 +1,8 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Centralized OxCaml error hierarchy: immediate kernel status enums, immutable_data
-    domain variants carrying inline unboxed [float#] payloads, and cold boundary
-    formatting. Re-exports internal per-subsystem error modules. *)
+(* Centralized OxCaml error hierarchy: immediate kernel status enums, immutable_data
+   domain variants carrying inline unboxed [float#] payloads, and cold boundary
+   formatting. Re-exports internal per-subsystem error modules. *)
 
 (* - modules section - *)
 

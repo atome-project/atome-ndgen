@@ -1,11 +1,11 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Fine-to-coarse group condensation and coupled slowing-down spectrum orchestrator.
+(* Fine-to-coarse group condensation and coupled slowing-down spectrum orchestrator.
 
-    Re-exports escape geometry ([Collapse_escape]), Bondarenko/subgroup shielding
-    ([Collapse_shielding]), slowing-down solvers ([Collapse_spectrum]), and condensation
-    ([Collapse_condense]), and orchestrates single-spectrum, multi-region, and parallel
-    branched collapses. *)
+   Re-exports escape geometry ([Collapse_escape]), Bondarenko/subgroup shielding
+   ([Collapse_shielding]), slowing-down solvers ([Collapse_spectrum]), and condensation
+   ([Collapse_condense]), and orchestrates single-spectrum, multi-region, and parallel
+   branched collapses. *)
 
 open Atome_units
 open Types
@@ -86,8 +86,8 @@ let solve_multiregion_slowing_down_spectra =
 
 (* - functions section - *)
 
-(** Collapses a fine-group bundle onto strictly nested coarse energy grid via flux/current
-    condensation (ATOME-SPEC-01 Eq. 3.3), enforcing NJOY GROUPR diagonal closure on l=0. *)
+(* Collapses a fine-group bundle onto strictly nested coarse energy grid via flux/current
+   condensation (ATOME-SPEC-01 Eq. 3.3), enforcing NJOY GROUPR diagonal closure on l=0. *)
 let collapse_bundle
   ?(log = Atome_log.noop)
   ?(validate = true)
@@ -356,11 +356,11 @@ let collapse_bundle_multiregion_with_phi
               | Ok out_b -> Ok (out_b, next_phi)))))
 ;;
 
-(** Coupled multi-region 1968G->33G collapse: solves coupled per-region spectra
-    [(phi_r, J_r)], condenses [/region_nuclides/{reg_id}/{Z_A_M}] with self-shielded
-    off-diagonal [s0], incident-energy [chi_matrix] prompt fission spectra, and
-    current-weighted [f_p1], and stores the driver ([ic_mox] or region 0) collapsed
-    library at [/nuclides/]. *)
+(* Coupled multi-region 1968G->33G collapse: solves coupled per-region spectra
+   [(phi_r, J_r)], condenses [/region_nuclides/{reg_id}/{Z_A_M}] with self-shielded
+   off-diagonal [s0], incident-energy [chi_matrix] prompt fission spectra, and
+   current-weighted [f_p1], and stores the driver ([ic_mox] or region 0) collapsed library
+   at [/nuclides/]. *)
 let collapse_bundle_multiregion
   ?(log = Atome_log.noop)
   ?(validate = true)

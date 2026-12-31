@@ -4,10 +4,10 @@ open Import
 
 (* - constants section - *)
 
-(** Default 7 temperatures [K] used by [njoy-errorr-deck]. *)
+(* Default 7 temperatures [K] used by [njoy-errorr-deck]. *)
 let jeff33_temp_grid_k = [| 293.6; 600.0; 900.0; 1200.0; 1500.0; 1800.0; 2500.0 |]
 
-(** Default 8 background dilutions [barn] used by [njoy-errorr-deck]. *)
+(* Default 8 background dilutions [barn] used by [njoy-errorr-deck]. *)
 let jeff33_sigma0_grid_b = [| 1.0e10; 1.0e4; 1.0e3; 3.0e2; 1.0e2; 3.0e1; 1.0e1; 1.0 |]
 
 (* - types section - *)
@@ -183,8 +183,8 @@ let emit_errorr_deck ~log za_s mat_s out_file mfcovs_s =
     exit 2
 ;;
 
-(** Assemblies and pitch [cm] of an [atome-cli emit-core-map] JSON file, for
-    [collapse-bundle --core-map]. *)
+(* Assemblies and pitch [cm] of an [atome-cli emit-core-map] JSON file, for
+   [collapse-bundle --core-map]. *)
 let load_core_map path =
   match Yojson.Safe.from_file path with
   | exception Sys_error e -> Error e
@@ -223,13 +223,13 @@ let load_core_map path =
           else Ok (cols, pitch)))
 ;;
 
-(** [collapse-bundle]: reads a fine-group bundle (e.g. the raw ECCO-1968 one), collapses
-    it onto ECCO-33 with the coupled multi-region slowing-down spectra (the
-    [build-from-endf] path with [auto_slowing_down]) and writes the 33-group bundle. The
-    incident-energy [chi_matrix] is used when the input bundle stores it (older bundles
-    fall back to [chi_prompt]); fine-group covariances are dropped (they cannot be
-    collapsed). [branches] also stores the core-state branch regions
-    ([Collapse.default_spx_state_branches]). *)
+(* [collapse-bundle]: reads a fine-group bundle (e.g. the raw ECCO-1968 one), collapses it
+   onto ECCO-33 with the coupled multi-region slowing-down spectra (the [build-from-endf]
+   path with [auto_slowing_down]) and writes the 33-group bundle. The incident-energy
+   [chi_matrix] is used when the input bundle stores it (older bundles fall back to
+   [chi_prompt]); fine-group covariances are dropped (they cannot be collapsed).
+   [branches] also stores the core-state branch regions
+   ([Collapse.default_spx_state_branches]). *)
 let collapse_bundle_dir
   ~log
   ~channel_streaming
@@ -324,8 +324,8 @@ let collapse_bundle_dir
           Printf.printf "wrote collapsed bundle to %s (bundle_sha256=%s)\n" out_dir sha))
 ;;
 
-(** Region mixtures and library-id tag of one perturbed core state for [collapse-bundle]
-    (see [Collapse.spx_state_region_mixtures]). *)
+(* Region mixtures and library-id tag of one perturbed core state for [collapse-bundle]
+   (see [Collapse.spx_state_region_mixtures]). *)
 let state_region_mixtures ~void_mox ~fuel_temp_k =
   let tag =
     (if void_mox then "+VOIDMOX" else "")
@@ -337,9 +337,9 @@ let state_region_mixtures ~void_mox ~fuel_temp_k =
   Collapse.spx_state_region_mixtures ~void_mox ~fuel_temp_k (), tag
 ;;
 
-(** [collapse-bundle] flags: [--no-channel-streaming], [--channel-colorset], [--void-mox],
-    [--fuel-temp <K>], [--branches], [--core-map <emit-core-map JSON>]. [None] on an
-    unknown flag or a non-positive temperature. *)
+(* [collapse-bundle] flags: [--no-channel-streaming], [--channel-colorset], [--void-mox],
+   [--fuel-temp <K>], [--branches], [--core-map <emit-core-map JSON>]. [None] on an
+   unknown flag or a non-positive temperature. *)
 let parse_collapse_flags flags =
   let rec go acc = function
     | [] -> Some acc
@@ -376,7 +376,7 @@ let parse_collapse_flags flags =
     flags
 ;;
 
-(** Summary of one NJOY ERRORR output tape (what [build-from-endf] will read from it). *)
+(* Summary of one NJOY ERRORR output tape (what [build-from-endf] will read from it). *)
 let inspect_errorr ~log path =
   match Atome_endf.Errorr.parse_file path with
   | Error err ->

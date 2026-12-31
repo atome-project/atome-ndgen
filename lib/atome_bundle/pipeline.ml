@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** End-to-end ENDF/GENDF/ERRORR ingestion, optional collapse, and HDF5 bundle build
-    orchestrator. *)
+(* End-to-end ENDF/GENDF/ERRORR ingestion, optional collapse, and HDF5 bundle build
+   orchestrator. *)
 
 open Atome_units
 open Atome_endf
@@ -68,10 +68,10 @@ type build_config = Pipeline_config.build_config =
 let ( let* ) = Result.bind
 let wrap_err f r = Result.map_error f r
 
-(** Builds and writes a validated [bundle.h5] + [manifest.json] in [out_dir]. Runs
-    parallel ENDF/GENDF parsing across domains concurrently with input SHA-256 hashing,
-    replays results in deterministic config order, optionally collapses fine groups, and
-    attaches schema 2.0 ERRORR covariances on the final grid. *)
+(* Builds and writes a validated [bundle.h5] + [manifest.json] in [out_dir]. Runs parallel
+   ENDF/GENDF parsing across domains concurrently with input SHA-256 hashing, replays
+   results in deterministic config order, optionally collapses fine groups, and attaches
+   schema 2.0 ERRORR covariances on the final grid. *)
 let build_bundle ?(log = Atome_log.noop) ~(out_dir : string) (cfg : build_config)
   : (string, Atome_error.App.t) result
   =

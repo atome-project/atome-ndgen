@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: MIT *)
 
-(** Public entry module for [atome-ndgen.bundle]. *)
+(* Public entry module for [atome-ndgen.bundle]. *)
 
 (* - constants section - *)
 
