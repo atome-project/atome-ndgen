@@ -211,6 +211,97 @@ let has_positive_xs (gn : Gendf.gendf_nuclide) g rx_name =
     found
 ;;
 
+let is_fissile_gnuc (gn : Gendf.gendf_nuclide) g =
+  Array.exists (fun v -> v > 0.0) gn.chi_prompt
+  || has_positive_xs gn g "fission"
+  || Array.exists (fun v -> v > 0.0) gn.nu_prompt
+;;
+
+let resolve_delayed_lambda ?on_default gnucs =
+  match
+    List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.delayed_lambda_s_inv) gnucs
+  with
+  | Some arr when Array.length arr > 0 -> Units.s_inv_array arr
+  | _ ->
+    Option.iter (fun f -> f ()) on_default;
+    jeff_default_delayed_lambda
+;;
+
+let resolve_base_inv_vel ?on_fallback ~energy_bounds_ev ~g gnucs =
+  match List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.inv_vel_s_per_cm) gnucs with
+  | Some iv when Array.length iv = g -> iv
+  | _ ->
+    Option.iter (fun f -> f ()) on_fallback;
+    Array.init g (fun grp ->
+      let e_mid = Float.sqrt (energy_bounds_ev.(grp) *. energy_bounds_ev.(grp + 1)) in
+      1.0 /. (1.38316e6 *. Float.sqrt e_mid))
+;;
+
+let expand_dancoff ?on_mismatch ~fallback ~n_reg ~g arr =
+  let expected = n_reg * g in
+  let got = Array.length arr in
+  if got = expected
+  then arr
+  else if got = n_reg
+  then Array.init expected (fun k -> arr.(k / g))
+  else (
+    Option.iter (fun f -> f ~got ~expected) on_mismatch;
+    Array.make expected fallback)
+;;
+
+let empty_decay_branching =
+  { mode_id = [||]; target_zais = [||]; branching_ratios = [||] }
+;;
+
+let resolve_decay_branching ?on_missing d_tbl zai =
+  match Hashtbl.find_opt d_tbl zai with
+  | Some dd ->
+    ( dd.Mf8_mt457.decay_lambda
+    , dd.lambda_sf
+    , { mode_id = Array.map (fun m -> m.Mf8_mt457.mode_id) dd.modes
+      ; target_zais = Array.map (fun m -> m.Mf8_mt457.target_zai) dd.modes
+      ; branching_ratios = Array.map (fun m -> m.Mf8_mt457.branching_ratio) dd.modes
+      } )
+  | None ->
+    Option.iter (fun f -> f ()) on_missing;
+    Units.s_inv 0.0, Units.s_inv 0.0, empty_decay_branching
+;;
+
+let expand_chi_delayed ?on_fallback ~is_fiss ~i_del ~g (gn : Gendf.gendf_nuclide) =
+  let expected = i_del * g in
+  let got = Array.length gn.chi_delayed in
+  if not is_fiss
+  then Array.make expected 0.0
+  else if got = expected
+  then gn.chi_delayed
+  else (
+    Option.iter (fun f -> f ~got ~expected) on_fallback;
+    let arr = Array.make expected 0.0 in
+    for d = 0 to i_del - 1 do
+      Array.blit gn.chi_prompt 0 arr (d * g) g
+    done;
+    arr)
+;;
+
+let expand_nu_delayed ?on_fallback ~is_fiss ~i_del ~g (gn : Gendf.gendf_nuclide) =
+  let expected = i_del * g in
+  if not is_fiss
+  then Array.make expected 0.0
+  else (
+    match gn.nu_delayed_per_family with
+    | Some nd_fam when Array.length nd_fam = expected -> nd_fam
+    | _ ->
+      if Array.exists (fun v -> v > 0.0) gn.nu_delayed
+      then Option.iter (fun f -> f ()) on_fallback;
+      let arr = Array.make expected 0.0 in
+      for d = 0 to i_del - 1 do
+        for grp = 0 to g - 1 do
+          arr.((d * g) + grp) <- gn.nu_delayed.(grp) /. float_of_int i_del
+        done
+      done;
+      arr)
+;;
+
 let build_transmutation_for_nuclide
   ~zai
   ~(gn : Gendf.gendf_nuclide)

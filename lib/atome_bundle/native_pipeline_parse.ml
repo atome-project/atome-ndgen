@@ -124,10 +124,7 @@ let get_float_array_opt json key =
   | _ -> None
 ;;
 
-let resolve_rel base_dir p =
-  if Filename.is_relative p then Filename.concat base_dir p else p
-;;
-
+let resolve_rel base_dir p = Pipeline_config.resolve_rel_path ~base_dir p
 let default_temp_grid = [| 293.6; 600.0; 900.0; 1200.0; 1500.0 |]
 let default_sigma0_grid = [| 1.0e10; 1.0e4; 1.0e3; 1.0e2; 1.0e1; 1.0 |]
 
@@ -140,22 +137,7 @@ let load_json_config ~cfg_path =
 
 let hash_files paths =
   let sorted = List.sort String.compare paths in
-  let ctx =
-    List.fold_left
-      (fun acc p ->
-        let ic = open_in_bin p in
-        let buf = Bytes.create 65_536 in
-        Fun.protect
-          ~finally:(fun () -> close_in ic)
-          (fun () ->
-            let rec feed c =
-              let n = input ic buf 0 65_536 in
-              if n > 0 then feed (Digestif.SHA256.feed_bytes c buf ~off:0 ~len:n) else c
-            in
-            feed acc))
-      (Digestif.SHA256.init ())
-      sorted
-  in
+  let ctx = List.fold_left Writer.sha256_feed_file (Digestif.SHA256.init ()) sorted in
   Digestif.SHA256.(get ctx |> to_hex)
 ;;
 

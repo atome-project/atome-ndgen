@@ -727,14 +727,7 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
     let g = Array.length bounds_f - 1 in
     let n_reg = Array.length region_ids in
     let base_inv_vel =
-      match
-        List.find_map (fun (gn : Gendf.gendf_nuclide) -> gn.inv_vel_s_per_cm) gnucs
-      with
-      | Some iv when Array.length iv = g -> iv
-      | _ ->
-        Array.init g (fun grp ->
-          let e_mid = sqrt (bounds_f.(grp) *. bounds_f.(grp + 1)) in
-          1.0 /. (1.38316e6 *. sqrt e_mid))
+      Pipeline_ingest.resolve_base_inv_vel ~energy_bounds_ev:bounds_f ~g gnucs
     in
     let inv_velocity_s_per_cm =
       Array.init (n_reg * g) (fun k -> base_inv_vel.(k mod g))
@@ -746,10 +739,8 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
     in
     let dancoff =
       match get_float_array_opt json "dancoff" with
-      | Some arr when Array.length arr = n_reg * g -> arr
-      | Some arr when Array.length arr = n_reg ->
-        Array.init (n_reg * g) (fun k -> arr.(k / g))
-      | _ -> Array.make (n_reg * g) 0.2
+      | Some arr -> Pipeline_ingest.expand_dancoff ~fallback:0.2 ~n_reg ~g arr
+      | None -> Array.make (n_reg * g) 0.2
     in
     let* escape_xs =
       Result.map_error
@@ -760,18 +751,7 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
            ~dancoff
            ~n_groups:g)
     in
-    let delayed_lambda_s_inv =
-      match
-        List.find_map
-          (fun (gn : Gendf.gendf_nuclide) ->
-            match gn.delayed_lambda_s_inv with
-            | Some arr when Array.length arr > 0 -> Some (Units.s_inv_array arr)
-            | _ -> None)
-          gnucs
-      with
-      | Some arr -> arr
-      | None -> Pipeline_ingest.jeff_default_delayed_lambda
-    in
+    let delayed_lambda_s_inv = Pipeline_ingest.resolve_delayed_lambda gnucs in
     let i_del = Array.length delayed_lambda_s_inv in
     let decay_files =
       List.map (resolve_rel base_dir) (get_string_list json "decay_files")
@@ -834,7 +814,6 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
               items
           | Error _ -> ()))
       sf_yield_files;
-    let empty_decay = { mode_id = [||]; target_zais = [||]; branching_ratios = [||] } in
     let empty_trans = { rx_id = [||]; target_zais = [||]; isomeric_ratios = [||] } in
     let empty_fy =
       { incident_energies_ev = [||]
@@ -845,40 +824,20 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
       ; sf_yields = [||]
       }
     in
-    let to_bundle_csr (c : Gendf.csr_scatter) : csr_matrix =
-      { n_rows = c.n_rows
-      ; n_cols = c.n_cols
-      ; indptr = c.indptr
-      ; indices = c.indices
-      ; values = c.values
-      }
-    in
+    let to_bundle_csr = Pipeline_ingest.gendf_csr_to_bundle in
     let nuclides =
       Array.of_list
         (List.map
            (fun (_, (gn : Gendf.gendf_nuclide), _, _, kappa_prompt_ev, kappa_decay_ev) ->
              let z = Nuclide_id.to_int gn.zai in
-             let is_fiss =
-               Array.exists (fun v -> v > 0.0) gn.chi_prompt
-               || Pipeline_ingest.has_positive_xs gn g "fission"
-               || Array.exists (fun v -> v > 0.0) gn.nu_prompt
-             in
+             let is_fiss = Pipeline_ingest.is_fissile_gnuc gn g in
              let kappa_capture_ev =
                match Pipeline_ingest.default_kappa_capture_ev z with
                | Some ev -> Units.ev ev
                | None -> Units.ev 0.0
              in
              let decay_lambda_s_inv, lambda_sf_s_inv, decay_branching =
-               match Hashtbl.find_opt d_tbl z with
-               | Some dd ->
-                 ( dd.decay_lambda
-                 , dd.lambda_sf
-                 , { mode_id = Array.map (fun m -> m.Mf8_mt457.mode_id) dd.modes
-                   ; target_zais = Array.map (fun m -> m.Mf8_mt457.target_zai) dd.modes
-                   ; branching_ratios =
-                       Array.map (fun m -> m.Mf8_mt457.branching_ratio) dd.modes
-                   } )
-               | None -> Units.s_inv 0.0, Units.s_inv 0.0, empty_decay
+               Pipeline_ingest.resolve_decay_branching d_tbl z
              in
              let transmutation_branching =
                match Pipeline_ingest.build_transmutation_for_nuclide ~zai:z ~gn ~g [] with
@@ -902,33 +861,8 @@ let build_native_mg_from_json ~log ~(cfg_path : string) ~(out_dir : string)
                  }
                | Error _ -> empty_fy
              in
-             let chi_delayed =
-               if not is_fiss
-               then Array.make (i_del * g) 0.0
-               else if Array.length gn.chi_delayed = i_del * g
-               then gn.chi_delayed
-               else (
-                 let arr = Array.make (i_del * g) 0.0 in
-                 for d = 0 to i_del - 1 do
-                   Array.blit gn.chi_prompt 0 arr (d * g) g
-                 done;
-                 arr)
-             in
-             let nu_delayed =
-               if not is_fiss
-               then Array.make (i_del * g) 0.0
-               else (
-                 match gn.nu_delayed_per_family with
-                 | Some nd_fam when Array.length nd_fam = i_del * g -> nd_fam
-                 | _ ->
-                   let arr = Array.make (i_del * g) 0.0 in
-                   for d = 0 to i_del - 1 do
-                     for grp = 0 to g - 1 do
-                       arr.((d * g) + grp) <- gn.nu_delayed.(grp) /. float_of_int i_del
-                     done
-                   done;
-                   arr)
-             in
+             let chi_delayed = Pipeline_ingest.expand_chi_delayed ~is_fiss ~i_del ~g gn in
+             let nu_delayed = Pipeline_ingest.expand_nu_delayed ~is_fiss ~i_del ~g gn in
              let scatter_l =
                if Array.length gn.scatter_l >= l_max + 1
                then Array.map to_bundle_csr gn.scatter_l
