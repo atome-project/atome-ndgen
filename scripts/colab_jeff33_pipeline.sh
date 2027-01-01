@@ -33,10 +33,18 @@ fi
 
 # JEFF-3.3 incident-neutron sublibrary (OECD/NEA, CC-BY-4.0) and pinned NJOY2016 (BSD-style licence).
 JEFF33_URL="https://data.oecd-nea.org/api/records/bh7jn-rm903/files/JEFF33-n.tgz/content"
+JEFF33_TGZ_BYTES=469316540
 JEFF33_TGZ_MD5="e540bbf95179257280c61acfa75c83de"
 JEFF33_TGZ_SHA256="${ATOME_JEFF33_SHA256:-}"
 NJOY2016_GIT="https://github.com/njoy/NJOY2016.git"
 NJOY2016_REF="${ATOME_NJOY_REF:-2016.80}"
+if [[ -n "${ATOME_NJOY_COMMIT:-}" ]]; then
+  NJOY2016_COMMIT="${ATOME_NJOY_COMMIT}"
+elif [[ "${NJOY2016_REF}" == "2016.80" ]]; then
+  NJOY2016_COMMIT="ab27c6414a0f25b173f2b637e6dc7e428fdaff00"
+else
+  NJOY2016_COMMIT=""
+fi
 
 DRY_RUN=0
 SKIP_NJOY=0
@@ -256,6 +264,12 @@ fetch_endf() {
       run_cmd curl -fL --retry 3 --retry-delay 5 -o "${tgz}.part" "${JEFF33_URL}"
       run_cmd mv "${tgz}.part" "${tgz}"
     fi
+    local got_bytes
+    got_bytes="$(wc -c < "${tgz}" | tr -d ' ')"
+    if [[ "${got_bytes}" != "${JEFF33_TGZ_BYTES}" ]]; then
+      echo "error: ${tgz} has ${got_bytes} bytes, expected ${JEFF33_TGZ_BYTES} (delete it and retry)" >&2
+      exit 1
+    fi
     sum="$(md5_of "${tgz}")"
     if [[ "${sum}" != "${JEFF33_TGZ_MD5}" ]]; then
       echo "error: ${tgz} has MD5 ${sum}, expected ${JEFF33_TGZ_MD5} (delete it and retry)" >&2
@@ -264,7 +278,7 @@ fetch_endf() {
     if [[ -n "${JEFF33_TGZ_SHA256}" ]]; then
       atome_verify_sha256 "${tgz}" "${JEFF33_TGZ_SHA256}" "JEFF33-n.tgz"
     else
-      echo "[colab-jeff33] ${tgz}: MD5 ${sum} OK (SHA-256 $(atome_sha256_file "${tgz}"))"
+      echo "[colab-jeff33] ${tgz}: ${got_bytes} bytes, MD5 ${sum} OK (SHA-256 $(atome_sha256_file "${tgz}"))"
     fi
   }
   if [[ "${DRY_RUN}" -eq 1 ]]; then
@@ -313,6 +327,9 @@ install_njoy() {
     printf '[dry-run] (unless %s exists) apt-get install -y gfortran cmake (only the missing ones)\n' "${bin}"
     printf '[dry-run] gfortran --version (warn on 11.3)\n'
     printf '[dry-run] git clone --depth 1 --branch %s %s %s\n' "${NJOY2016_REF}" "${NJOY2016_GIT}" "${NJOY_SRC_DIR}"
+    if [[ -n "${NJOY2016_COMMIT}" ]]; then
+      printf '[dry-run] verify git -C %s rev-parse HEAD == %s\n' "${NJOY_SRC_DIR}" "${NJOY2016_COMMIT}"
+    fi
     printf '[dry-run] (cd %s/build && cmake -DCMAKE_BUILD_TYPE=Release .. && make -j%s)\n' "${NJOY_SRC_DIR}" "${THREADS}"
     NJOY_BIN="${bin}"
     return 0
@@ -339,8 +356,20 @@ install_njoy() {
   if [[ "${gfv}" == 11.3* ]]; then
     echo "[colab-jeff33] warning: gfortran ${gfv}: gcc 11.3 has an internal compiler error on NJOY2016; install another gfortran if the build fails" >&2
   fi
+  if [[ -z "${NJOY2016_COMMIT}" && "${ATOME_ALLOW_UNPINNED_NJOY:-0}" != "1" ]]; then
+    echo "error: custom ATOME_NJOY_REF='${NJOY2016_REF}' requires ATOME_NJOY_COMMIT=<40-hex> (or ATOME_ALLOW_UNPINNED_NJOY=1)" >&2
+    exit 1
+  fi
   if [[ ! -d "${NJOY_SRC_DIR}/.git" ]]; then
     run_cmd git clone --depth 1 --branch "${NJOY2016_REF}" "${NJOY2016_GIT}" "${NJOY_SRC_DIR}"
+  fi
+  if [[ -n "${NJOY2016_COMMIT}" ]]; then
+    local actual_commit
+    actual_commit="$(git -C "${NJOY_SRC_DIR}" rev-parse HEAD)"
+    if [[ "${actual_commit}" != "${NJOY2016_COMMIT}" ]]; then
+      echo "error: NJOY2016 commit mismatch in ${NJOY_SRC_DIR}: got ${actual_commit}, expected ${NJOY2016_COMMIT}" >&2
+      exit 1
+    fi
   fi
   mkdir -p "${NJOY_SRC_DIR}/build"
   (cd "${NJOY_SRC_DIR}/build" && run_cmd cmake -DCMAKE_BUILD_TYPE=Release .. && run_cmd make -j"${THREADS}")
